@@ -1,0 +1,75 @@
+name: Build MW3 Korean APK
+
+on:
+  push:
+    branches:
+      - mw3-korean
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      MW3_XEX_SHA256: e94de720373d668a2bd592dfc74339bfbbc98cca993176fcd055b1449633bcd1
+      MW2_LTO: "OFF"
+      MW2_VERSION_NAME: "0.4.0-kor"
+      MW2_VERSION_CODE: "400"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set build metadata
+        run: |
+          {
+            echo "MW2_BUILD_SHA=${GITHUB_SHA::7}"
+            echo "MW2_BUILD_STAMP=$(date -u +%Y-%m-%d)"
+          } >> "${GITHUB_ENV}"
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Fetch Android dependencies
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          bash android/fetch_deps.sh
+
+      - name: Generate signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore "${RUNNER_TEMP}/kor.jks" \
+            -storepass android -keypass android \
+            -alias mw3kor -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=MW3 Korean,O=Local,C=KR"
+          echo "MW2_KEYSTORE=${RUNNER_TEMP}/kor.jks" >> "${GITHUB_ENV}"
+
+      - name: Build MW3 Korean APK
+        env:
+          MW2_KEYSTORE_PASSWORD: android
+          MW2_KEY_ALIAS: mw3kor
+          MW2_KEY_PASSWORD: android
+        working-directory: android
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          ./gradlew --no-daemon :app:assembleMw3Tu0Release
+          cp app/build/outputs/apk/mw3Tu0/release/*.apk "${RUNNER_TEMP}/mw3-recomp-korean.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mw3-recomp-korean-apk
+          path: ${{ runner.temp }}/mw3-recomp-korean.apk
+          retention-days: 14

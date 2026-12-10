@@ -3060,6 +3060,15 @@
 // level's loader, sub_82181CA0, hands it lists on its stack).
 #define T_DB_LoadXAssets        82181968
 
+// Korean localization runtime hooks (mw3_korean.cpp).
+#define T_MW3_KOREAN                        1
+#define T_SEH_StringEd_GetString_A          822BE5E0
+#define T_SEH_StringEd_GetString_B          822BE630
+#define T_SEH_DecodeLetter                  822BF0C0
+#define T_R_AddCmdDrawText                  82124960
+#define T_R_TextWidth                       823D2610
+#define T_StringTable_GetColumnValueForRow  822F11C8
+
 // Everything unlocked (docs/unlocks.md). The level unlock cheat is the
 // title's own: sub_822BFA58 registers the dvar mis_cheat ("Set when level
 // unlock cheat is performed", a bool, off, no flags, so never saved) and the

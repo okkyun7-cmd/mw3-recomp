@@ -25,6 +25,7 @@
 #ifdef T_Scr_LoadScript
 
 #include "mods.h"
+#include "mw3_korean.h"
 #include "env.h"
 #include "guest.h"
 #include "log.h"
@@ -685,8 +686,10 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
 // (type, name, allowCreateDefault) -> the asset
 GUEST_HOOK(T_DB_FindXAssetHeader)
 {
+    const uint32_t assetType = ctx.r3.u32;
     if (const uint32_t asset = ServeAsset(ctx, base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
     GUEST_ORIG(T_DB_FindXAssetHeader)(ctx, base);
+    if (assetType == 22u && ctx.r3.u32) mw3korean::OnFontAsset(base, ctx.r3.u32);
 }
 #else
 // Advanced Warfare's lookup is hooked in aw_update_language.cpp, which asks here first.
