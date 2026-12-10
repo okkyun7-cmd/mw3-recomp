@@ -47,24 +47,27 @@ jobs:
           python3 -m pip install --quiet pillow numpy
           bash android/fetch_deps.sh
 
-      - name: Generate signing keystore
+      - name: Prepare signing keystore
+        env:
+          RECOMP_KEYSTORE_B64: ${{ secrets.RECOMP_KEYSTORE_B64 }}
         run: |
-          keytool -genkeypair -v \
-            -keystore "${RUNNER_TEMP}/kor.jks" \
-            -storepass android -keypass android \
-            -alias mw3kor -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=MW3 Korean,O=Local,C=KR"
-          echo "MW2_KEYSTORE=${RUNNER_TEMP}/kor.jks" >> "${GITHUB_ENV}"
+          if [ -z "${RECOMP_KEYSTORE_B64}" ]; then
+            echo "ERROR: RECOMP_KEYSTORE_B64 secret is not set!"
+            exit 1
+          fi
+          echo "${RECOMP_KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/recomp-release.p12"
+          echo "MW2_KEYSTORE=${RUNNER_TEMP}/recomp-release.p12" >> "${GITHUB_ENV}"
+          echo "Using fixed signing keystore from RECOMP_KEYSTORE_B64"
 
       - name: Build MW3 Korean APK
         env:
           MW2_KEYSTORE_PASSWORD: android
-          MW2_KEY_ALIAS: mw3kor
+          MW2_KEY_ALIAS: recomp
           MW2_KEY_PASSWORD: android
         working-directory: android
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
-          ./gradlew --no-daemon :app:assembleMw3Tu0Release
+          ./gradlew --no-daemon :app:assembleMw3Tu0Release || (sleep 20 && ./gradlew --no-daemon :app:assembleMw3Tu0Release)
           cp app/build/outputs/apk/mw3Tu0/release/*.apk "${RUNNER_TEMP}/mw3-recomp-korean.apk"
 
       - name: Upload APK artifact
