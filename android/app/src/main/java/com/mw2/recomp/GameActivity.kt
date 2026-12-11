@@ -1000,6 +1000,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         // The camouflage packs this APK was built with, where the runtime
         // reads them: Modern Warfare 3's multiplayer lists them.
         if (isMw3Multiplayer) CamoPacks.installBundled(this, gameDirectory)
+        KoreanPatch.installBundled(this, gameDirectory)
         Trail.note(this, "game: handing over to the runtime")
         val home = title.home(File(gameDirectory))
         home.mkdirs()
