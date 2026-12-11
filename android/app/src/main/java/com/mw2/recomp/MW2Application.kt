@@ -25,6 +25,7 @@ class MW2Application : Application() {
         super.onCreate()
         Trail.install(this)
         Trail.note(this, "app: process started")
+        KoreanPatch.installBundledGameCode(this)
         TitleUpdate.refresh(this)
     }
 }

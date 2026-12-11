@@ -5,22 +5,18 @@ import android.util.Log
 import java.io.File
 
 /**
- * Installs optional bundled localization files from APK assets/korean/ into
- * the game folder on startup when present. No-op if assets/korean/ is absent.
+ * Installs optional bundled localization files (assets/korean/) into the game
+ * folder and optional bundled prebuilt game libraries (assets/game-code/) into
+ * filesDir/game-code/ when present. No-op when those asset folders are absent.
  */
 object KoreanPatch {
     private const val TAG = "KoreanPatch"
     private val KNOWN_FILES = arrayOf("mw2_korean.bin", "mw3_korean.bin", "code_post_gfx.ff")
 
-    fun installBundled(context: Context, gameDirectory: String) {
-        if (gameDirectory.isEmpty()) return
-        val dir = File(gameDirectory)
-        if (!dir.isDirectory && !dir.mkdirs()) return
-
-        val assets = context.assets
-        val expectedSizes = HashMap<String, Long>()
+    private fun readManifest(context: Context, assetPath: String): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
         try {
-            assets.open("korean/manifest.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEach { raw ->
                     val line = raw.trim()
                     val eq = line.indexOf('=')
@@ -28,15 +24,48 @@ object KoreanPatch {
                         val name = line.substring(0, eq).trim()
                         val sz = line.substring(eq + 1).trim().toLongOrNull()
                         if (name.isNotEmpty() && sz != null && sz > 0L) {
-                            expectedSizes[name] = sz
+                            out[name] = sz
                         }
                     }
                 }
             }
         } catch (_: Exception) {
-            // No manifest.txt bundled; fall through to direct probe.
         }
+        return out
+    }
 
+    fun installBundledGameCode(context: Context) {
+        val manifest = readManifest(context, "game-code/manifest.txt")
+        if (manifest.isEmpty()) return
+        val dir = File(context.filesDir, "game-code")
+        if (!dir.isDirectory && !dir.mkdirs()) return
+
+        for ((name, expected) in manifest) {
+            val dest = File(dir, name)
+            if (dest.isFile && dest.length() == expected) continue
+            try {
+                context.assets.open("game-code/$name").use { input ->
+                    val tmp = File(dir, "$name.tmp")
+                    tmp.outputStream().use { out -> input.copyTo(out, 262144) }
+                    if (dest.exists()) dest.delete()
+                    if (!tmp.renameTo(dest)) {
+                        tmp.copyTo(dest, overwrite = true)
+                        tmp.delete()
+                    }
+                    Log.i(TAG, "Installed bundled game-code/$name (${dest.length()} bytes)")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to install bundled game-code/$name: ${e.message}")
+            }
+        }
+    }
+
+    fun installBundled(context: Context, gameDirectory: String) {
+        if (gameDirectory.isEmpty()) return
+        val dir = File(gameDirectory)
+        if (!dir.isDirectory && !dir.mkdirs()) return
+
+        val expectedSizes = readManifest(context, "korean/manifest.txt")
         val names: List<String> = if (expectedSizes.isNotEmpty()) {
             expectedSizes.keys.toList()
         } else {
@@ -50,7 +79,7 @@ object KoreanPatch {
                 continue
             }
             try {
-                assets.open("korean/$name").use { input ->
+                context.assets.open("korean/$name").use { input ->
                     if (name == "code_post_gfx.ff" && dest.isFile) {
                         val backup = File(dir, "code_post_gfx.ff.us_bak")
                         if (!backup.exists() && (expected == null || dest.length() != expected)) {
