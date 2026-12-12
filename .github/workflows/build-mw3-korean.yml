@@ -13,8 +13,8 @@ jobs:
     env:
       MW3_XEX_SHA256: e94de720373d668a2bd592dfc74339bfbbc98cca993176fcd055b1449633bcd1
       MW2_LTO: "OFF"
-      MW2_VERSION_NAME: "0.4.0-kor"
-      MW2_VERSION_CODE: "400"
+      MW2_VERSION_NAME: "0.1.22-kor"
+      MW2_VERSION_CODE: "422"
     steps:
       - uses: actions/checkout@v6
         with:
