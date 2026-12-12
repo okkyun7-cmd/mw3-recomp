@@ -246,6 +246,9 @@ namespace vk::renderer::detail
         vk::gpu_time::Collect();
         g.arenaBase = slot.arenaBase;
         vk::textures::BeginUploads(g.slot);
+        // During a load, the textures its first frames will bind
+        // (textures_ahead.h), into this slot's uploads.
+        vk::textures::UploadAhead();
         g.ended.clear();
         g.segment = 0;
         g.gatesUsed = 0;
@@ -641,6 +644,7 @@ namespace vk::renderer::detail
             }
         }
         else g.worldStreak = 0;
+        vk::textures::FrameDrew(worldDrawn);
         EndFrameDraws(g.frames, worldDrawn);
         // A capture ends and begins between submissions as the GPU gets them,
         // and the window must not copy the frame out before it is submitted:

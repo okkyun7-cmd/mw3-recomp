@@ -43,6 +43,7 @@ namespace vk::renderer::detail
 {
     namespace
     {
+        constexpr uint32_t kSmallMaliFloor = 50;
         // A window is long enough for the chip's times to have come back
         // (they are read a frame or two after the frame) and short enough to
         // follow a view that turns towards a city: a sixth of a second at 60.
@@ -125,19 +126,9 @@ namespace vk::renderer::detail
         scene.pitch = pitch;
         scene.width = size.width;
         scene.height = size.height;
-        // How far down it steps: to 58% of its width, and on a Mali to 42%
-        // while the chip is still half a frame and more behind at that (the
-        // one measured, a Mali-G57 with one shader core, takes four frames'
-        // time over Call of Duty 4's at 58%). An Adreno 6xx gen1 (615-619,
-        // a quarter of a Snapdragon 865's graphics chip, adreno_class.h) is
-        // given the 50% step as well: its heaviest views are put at 25 to 35
-        // ms of the chip at 58% (docs/drafts/older-hardware.md, an estimate),
-        // near the whole of a 30 fps frame's time. Like the steps below 58
-        // everywhere, it is used only where the chip is half a frame and more
-        // behind (SceneFrame), and the rate's rule still reads the usual
-        // shares' last as the floor (SceneNow). A ceiling below that is the
-        // floor as well (scene_share::Plan): the scene the player asked for
-        // is not drawn smaller than that under load.
+        // The frame stays 960x540 on a small Mali; CoD4's measured 50% step
+        // is only for its scene. Steps below the usual floor still need
+        // severe pressure, and an explicit ceiling can hold a lower step.
         {
             constexpr uint32_t kArm = 0x13B5;
             VkPhysicalDeviceProperties device{};
@@ -146,11 +137,11 @@ namespace vk::renderer::detail
 #ifdef MW2_ANDROID
             adrenoGen1 = android::perf::Adreno6xxGen1();
 #endif
-            // Not under a small chip's frame (render::kSmallFrame), whose
-            // scene is smaller to begin with: 58% of it is the pixels 42%
-            // of the console's is.
-            const uint64_t floor = env::Number("MW2_SCENE_FLOOR",
-                scene_share::DefaultFloor(adrenoGen1, device.vendorID == kArm, frame == render::kSmallFrame));
+            const uint64_t defaultFloor = g.smallMaliFrame ? kSmallMaliFloor :
+                scene_share::DefaultFloor(adrenoGen1, device.vendorID == kArm, frame == render::kSmallFrame);
+            const uint64_t floor = env::Number("MW2_SCENE_FLOOR", defaultFloor);
+            scene.usualLevels = g.smallMaliFrame ? scene_share::LevelFor(kSmallMaliFloor) + 1 :
+                scene_share::kUsualLevels;
             const scene_share::Steps steps = scene_share::Plan(floor, uint32_t(std::min<uint64_t>(ceiling, 100)));
             scene.levels = steps.levels;
             scene.top = steps.top;
@@ -237,10 +228,10 @@ namespace vk::renderer::detail
 #ifdef MW2_ANDROID
         atFull *= android::perf::AdrenoClockShare();
 #endif
-        // Below the usual shares only while the chip is half a frame and
-        // more behind.
+        // Below this device's usual shares only while the chip is half a
+        // frame and more behind.
         const uint32_t last = atFull > 1.5 * given ? scene.levels - 1
-                                                   : std::min(scene.levels, scene_share::kUsualLevels) - 1;
+                                                   : std::min(scene.levels, scene.usualLevels) - 1;
         if ((taken > 0.97 * given || atFull > 0.90 * given) && chipFull && scene.level < last)
         {
             // The sun's shadows before the scene's pixels, where they are the
@@ -289,9 +280,9 @@ namespace vk::renderer::detail
         // starts at its ceiling is whole as far as the rate's rule goes
         // (it is never drawn larger), and its floor is the last step.
         now.level = scene.level - scene.top;
-        // The usual shares' last is the floor the run's rate is held from
-        // (adaptive.cpp); the ones below it are past that.
-        now.levels = std::min(scene.levels, std::max(scene_share::kUsualLevels, scene.level + 1)) - scene.top;
+        // The rate's rule uses the usual floor, or the current step if the
+        // renderer has already gone lower under severe pressure.
+        now.levels = std::min(scene.levels, std::max(scene.usualLevels, scene.level + 1)) - scene.top;
         now.percent = scene.on ? scene_share::Percent(scene.level) : 100;
         return now;
     }

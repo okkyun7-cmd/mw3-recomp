@@ -129,34 +129,35 @@ class MessageTest(unittest.TestCase):
             release.public_message(b"x\n\nPublic: the Secret Game's timer\n", self.MENTION)
 
 
-def joined(*texts):
-    """The names of the games that are not released, put together here (as with AT) so that this file, which the
-    mirrors have, names none of them."""
-    return [text.replace(b"|", b"") for text in texts]
-
-
 class RealMentionTest(unittest.TestCase):
     """tools/release/unreleased.json's words for the games that are not released catch them in any case: a
-    message naming one in capitals once passed the check, its rule having had only the lower case."""
+    message naming one in capitals once passed the check, its rule having had only the lower case. The texts
+    they are tried on are that file's own (each game's "caught", and "left" for what must pass), so that this
+    file, which the mirrors have, names no game that is not released."""
 
     def setUp(self):
         path = ROOT / release.UNRELEASED
         if not path.exists():
             self.skipTest("no tools/release/unreleased.json: a mirror, or no game is held back")
-        mention = release.hidden_from(json.loads(path.read_text(encoding="utf-8")))["mention"]
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        mention = release.hidden_from(spec)["mention"]
         if mention is None:
             self.skipTest("unreleased.json names no game: every game is released, no words to catch")
         self.mention = mention.encode()
+        self.titles = spec["titles"]
 
     def test_every_case_of_a_name_is_caught(self):
-        for text in joined(b"The G|hosts PC build links", b"MW3's and G|HOSTS' shaders", b"(MW2, MW3, g|hosts by the language)",
-                           b"Call of Duty: G|hosts", b"title 4156|08FC", b"the I|W6 engine"):
-            self.assertTrue(release.re.search(self.mention, text), text)
+        for title, entry in self.titles.items():
+            self.assertTrue(entry.get("caught"), f"unreleased.json gives no text to try {title}'s words on")
+            for text in entry["caught"]:
+                self.assertTrue(release.re.search(self.mention, text.encode()), text)
 
     def test_the_released_and_other_games_are_left(self):
-        for text in (b"Black Ops II", b"Black Ops III", b"black ops 2", b"BO3 zombies", b"BO10", b"drawaway",
+        left = [text.encode() for entry in self.titles.values() for text in entry.get("left", [])]
+        for text in [b"Black Ops II", b"Black Ops III", b"black ops 2", b"BO3 zombies", b"BO10", b"drawaway",
                      b"Call of Duty: Black Ops III", b"WaW zombies", b"waw", b"WAW", b"World at War",
-                     b"The BO1 PC build links", b"Black Ops 1", b"black ops one", b"Call of Duty: Black Ops", b"Kino der Toten"):
+                     b"The BO1 PC build links", b"Black Ops 1", b"black ops one", b"Call of Duty: Black Ops", b"Kino der Toten",
+                     b"The Ghosts PC build links", b"Call of Duty: Ghosts", b"the IW6 engine"] + left:
             self.assertFalse(release.re.search(self.mention, text), text)
 
 

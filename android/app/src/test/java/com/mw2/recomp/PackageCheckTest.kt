@@ -137,6 +137,7 @@ class PackageCheckTest {
         }
     }
 
+
     @Test
     fun aTitleUpdateForAGameThatNeedsNoneIsToldSo() {
         val found = header(pack(3, title = 0x415608CB.toInt(), type = update, version = 7), title = 0x415608CB.toInt(), takesUpdate = false)

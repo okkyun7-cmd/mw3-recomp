@@ -15,6 +15,8 @@
 #include <chrono>
 #include <cstdio>
 #include <vector>
+#include <iterator>
+#include <utility>
 
 namespace
 {
@@ -37,6 +39,25 @@ namespace
         static const int64_t from = int64_t(diag::Number("MW2_TRACE_PACING_FROM")) * 1'000'000;
         return from;
     }
+
+    // MW2_TRACE_PACING_MIN_US=<n>: a kernel wait or a sleep shorter than n
+    // microseconds is left out, with its callers. A guest thread that polls an
+    // object with a timeout of nothing (one title's main thread does so
+    // 800,000 times a second) otherwise fills the table in four seconds.
+    int64_t MinWaitUs()
+    {
+        static const int64_t us = int64_t(diag::Number("MW2_TRACE_PACING_MIN_US"));
+        return us;
+    }
+
+    // The wait a thread has begun, held until it ends: its own entry and the
+    // callers noted behind it.
+    struct Held
+    {
+        Entry entries[8];
+        uint32_t count = 0;
+    };
+    thread_local Held t_held;
 }
 
 int64_t pacing::Microseconds()
@@ -55,9 +76,32 @@ void pacing::Note(Event event, uint32_t value)
     (void)sized;
     const int64_t now = Microseconds();
     if (now < From()) return;
-    const size_t at = g_next.fetch_add(1, std::memory_order_relaxed);
-    if (at >= kEntries) return;
-    g_entries[at] = { now, value, platform::ThreadId(), char(event) };
+    const Entry entry{ now, value, platform::ThreadId(), char(event) };
+    const auto push = [](const Entry& e) {
+        const size_t at = g_next.fetch_add(1, std::memory_order_relaxed);
+        if (at < kEntries) g_entries[at] = e;
+    };
+    if (MinWaitUs() > 0)
+    {
+        if (event == kKernelWait || event == kSleep)
+        {
+            t_held.entries[0] = entry;
+            t_held.count = 1;
+            return;
+        }
+        if (event == kCaller && t_held.count)
+        {
+            if (t_held.count < std::size(t_held.entries)) t_held.entries[t_held.count++] = entry;
+            return;
+        }
+        if (event == kKernelWaitEnd && t_held.count)
+        {
+            const uint32_t held = std::exchange(t_held.count, 0u);
+            if (now - t_held.entries[0].at < MinWaitUs()) return;
+            for (uint32_t i = 0; i < held; i++) push(t_held.entries[i]);
+        }
+    }
+    push(entry);
 }
 
 void pacing::Write()

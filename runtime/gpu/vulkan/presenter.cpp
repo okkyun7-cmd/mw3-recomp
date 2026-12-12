@@ -3,6 +3,7 @@
 #include "../../env.h"
 #include "../../frame_rate.h"
 #include "../../log.h"
+#include "../../pacing_trace.h"
 #include "../../crash.h"
 #include "../../console.h"
 #include "../../stutters.h"
@@ -947,6 +948,7 @@ namespace
         if (g.stage.load(std::memory_order_relaxed) == what) return;
         g.stage.store(what, std::memory_order_relaxed);
         g.stageSince.store(Nanoseconds(), std::memory_order_relaxed);
+        if (pacing::On()) pacing::Note(pacing::kStage, pacing::Hash(what));
     }
 
     // Frame `id` reached the screen at `at` (under waitLock). A frame held on
@@ -2107,9 +2109,20 @@ void vk::ShowImage(void* image, uint32_t width, uint32_t height, uint64_t serial
     g.wake.notify_one();
 }
 
+namespace
+{
+    // The consumer's wait for the window, in the trace (MW2_TRACE_PACING).
+    struct TakenTrace
+    {
+        explicit TakenTrace(uint64_t serial) { pacing::Note(pacing::kTakenBegin, uint32_t(serial)); }
+        ~TakenTrace() { pacing::Note(pacing::kTakenEnd); }
+    };
+}
+
 void vk::WaitUntilTaken(uint64_t serial, bool (*meanwhile)())
 {
     if (!serial || !g.running.load(std::memory_order_relaxed)) return;
+    const TakenTrace traced(serial);
 #ifdef MW2_ANDROID
     // The activity is not in front: there is no surface to copy the frame
     // out to, and waiting a quarter of a second for one, every frame, is a

@@ -1,0 +1,18 @@
+Call of Duty 4: Modern Warfare for Android v0.1.17
+
+Nothing is rebuilt: update the app and play. Your game code, saves and settings are kept.
+
+New
+- Small Malis: the campaign draws faster, skipping work its frame never used; the 3D scene may step down to 50% under load (Skyth K56, The Bog: about 41 to 47 FPS).
+- First visits stutter less on Adreno phones too: The Bog's and Crash's pipelines are built while the level loads (Retroid Flip 2: 1% low from 44-50 to 52-55 FPS).
+- A level you have loaded before: its textures go up during the loading screen, so its first view no longer stutters (Retroid Flip 2, The Bog: 190 ms to 43 ms).
+- Adreno: the picture reaches the screen in one pass, a lighter load on the graphics chip (Retroid Flip 2, The Bog at 60 FPS: 44% busy, was 50%).
+
+Known issues
+- Not yet tried: Adreno 8xx, Adreno 615 to 619, Android 10 with an Adreno 6xx.
+- The Mali fixes were tried on one Mali-G57 phone, none on a MediaTek.
+- No network at the start: Xbox LIVE needs a restart once it is back.
+- Snapdragon 8 Gen 2: a garbled picture was reported; not reproduced.
+- Internet multiplayer needs a relay server; see the README.
+
+Official downloads are only on GitHub Releases. Never share the game code you build: it contains the game. Unofficial fan project, not affiliated with Activision or Microsoft.

@@ -358,6 +358,63 @@ re-read at segment end until it drops to 25% or less. With diagnostics,
 pass for 60 frames after it is first seen empty, and textures still empty at
 segment end are logged with the pool copies around them.
 
+### Uploaded ahead of a level's first frames
+
+The first frames after a load bind every texture of the view for the first
+time, and each is read, swapped, staged and given an image in the middle of the
+frame that binds it, with the title's back end waiting for room in its command
+arena behind the consumer. Call of Duty 4's The Bog drew its first full view
+(9,417 draws) in 183 to 192 ms on a Retroid Pocket Flip 2 at every warm start,
+where the frames after it took 13 to 18 ms with the same draws: half the
+consumer's time there was `Upload`, and the driver's was eight times what it is
+later (an image for each texture, and a staging buffer for each of the hundreds
+of uploads that overflowed the slot's). Nothing a title loads says which
+textures a frame will bind; a fetch constant is only in the commands of the
+draws that bind it.
+
+So the cache keeps, for each executable, a list of what the first 240 frames
+after a load bound (`runtime/gpu/vulkan/textures_ahead.h`): each fetch
+constant, the signature of the bytes it was read from, and the first and last
+eight bytes of its base and of its mip chain. A load is 60 frames in a row or
+more that drew no world, and the frames after it begin at the first that does;
+a title that shows the interface over the last world pass between world
+frames makes no load of it. The list is written off the consumer's thread into
+the app's cache folder (`textures-ahead-<entry point>.bin`, 8,192 entries at
+most, the latest load's first) when those frames are over.
+
+During the next load (`vk::textures::UploadAhead`, at the start of each frame,
+into its slot's uploads) the entries are looked at 512 a frame: an entry whose
+words are its own and whose bytes then sign as the list says goes through
+`Upload` as its first draw would have, at most 4 ms of a frame and half the
+slot's staging buffer. A later load of the same level puts the same bytes at
+the same physical addresses, the loader allocating in the same order. An
+entry is uploaded only when its memory holds exactly the bytes its first draw
+read, so the image is the one that draw would have made, and the watch and the
+signatures treat it as any other afterwards: written before the draw, it is
+read again at the draw. An entry whose memory never holds its bytes (another
+level's, a texture a pool has moved) costs a look at four of its words. A
+level met for the first time is drawn as before, and is uploaded ahead the
+next time. The uploads stop at three quarters of the texture budget; what is
+uploaded is what the first frames would have uploaded.
+`MW2_TEXTURES_AHEAD=0` turns it off; unset it is on on a phone.
+
+On the Flip 2, eight warm starts each way into The Bog alternated (the list
+of 1,039 to 1,058 entries, 76 KB, was there for each start with it): 1,027 to
+1,046 textures (107 to 109 MB) went up during the loading screen in 148 to
+156 ms of the renderer's thread spread over its frames, the last 20.5 to
+20.8 s before the first world frame, and the first full view took 36.9 to
+84.2 ms (median 42.7) against 185.6 to 216.0 (median 190.1) without, the
+frame after it 32 to 34 ms against 52 to 59. The largest a slot's staging
+buffer was made fell from 91 MB (757 uploads overflowed the slot's) to 16 MB
+(one); the level's first full view came 0.14 s sooner after the `devmap`,
+the time its own frame saved, and the frames per second after it were the
+same (59.8 and 59.9). The first full view and the two frames after it still
+take about twice a later frame's time (33 to 43 ms against 16 to 18): in a
+profile of those frames without the list, 16 ms of the vertex copies were
+spent in the kernel and 16 ms in `mprotect`, the cost of a frame slot's first
+heavy frame in its share of the arena and of the watch's first registrations
+of the vertex data it meets, which no list of textures takes away.
+
 ## Texture replacement (skins)
 
 A player's picture can be uploaded in place of one of the title's textures.

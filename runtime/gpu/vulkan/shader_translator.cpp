@@ -2285,28 +2285,25 @@ namespace
             const uint32_t constant = op.VertexFetchSlot();
             if (constant >= bindings::kFetchSlots) { Fail("vertex fetch constant", constant); return; }
 
-            // The renderer's copy of dword 0 (WriteConstants): the address of
-            // its copy of the data in dwords, and below it, where the
-            // register has a two-bit type, the endianness of dword 1 -- one
-            // load for both. Vertex data is not always stored 8-in-32: a
-            // mesh with 16-bit positions is 8-in-16, and swapping it as if
-            // it were whole dwords exchanges the halves of every pair, which
-            // stretches triangles across the level. Where the renderer made
-            // the exchange as it copied, those two bits are zero and unread.
-            // The entry of the vertex's draw table holds it where a vertex
-            // program reads that as texels (HeaderWord).
+            // The renderer's copy of dword 0 (WriteConstants): the biased BYTE
+            // address of vertex zero, and in its low two bits the endianness of
+            // dword 1 -- one load for both. Vertex data is not always stored
+            // 8-in-32: a mesh with 16-bit positions is 8-in-16, and swapping it
+            // as if it were whole dwords exchanges the halves of every pair,
+            // which stretches triangles across the level. Where the renderer
+            // made the exchange as it copied, those two bits are zero and
+            // unread. The entry of the vertex's draw table holds it where a
+            // vertex program reads that as texels (HeaderWord).
             Id word0 = m_texels ? HeaderWord(uint8_t(constant)) : 0;
             if (!word0) word0 = FetchConstantWord(constant, 0);
-            // Where the program fetches this constant's data as texels of
-            // four dwords (Translation::vertexFetchTexels) the data starts
-            // at a multiple of four and a vertex is a whole number of them
-            // long, so the vertex starts at a texel: which, for this fetch
-            // and the mini fetches after it. Otherwise the dword it starts
-            // at, each instruction where it was before there were texels: a
-            // module that differs in nothing but their order is another
-            // module to a driver's pipeline cache.
+            // Keep the base in bytes until the vertex displacement has been
+            // added. A copied high-index window may have a negative biased
+            // base; shifting it first loses the wrap and reads 4 GB beyond
+            // the arena on drivers that form storage-buffer addresses in 64
+            // bits. Byte addition wraps explicitly before either access path
+            // converts the address to dwords or texels (vertex_window.h).
             m_fetchTexels = (m_result.vertexFetchTexels[constant / 32] >> (constant % 32)) & 1;
-            const Id base = m_fetchTexels ? 0 : Emit(Op::ShiftRightLogical, m_uint, { word0, m_module.ConstantU(2) });
+            const Id strideBytes = m_module.ConstantU(op.Stride() * 4);
             if (m_exchange)
                 Module::Emit(m_module.Code(), Op::Store,
                              { m_lastFetchEndian, Emit(Op::BitwiseAnd, m_uint, { word0, m_module.ConstantU(3) }) });
@@ -2316,19 +2313,18 @@ namespace
             Id source = LoadTemp(op.SourceRegister());
             Id indexFloat = Component(source, op.SourceComponent());
             Id index = Emit(Op::ConvertFToU, m_uint, { indexFloat });
+            const Id vertexBytes = Emit(Op::IAdd, m_uint,
+                { word0, Emit(Op::IMul, m_uint, { index, strideBytes }) });
             if (m_fetchTexels)
             {
-                m_dataTexel = Emit(Op::IAdd, m_uint,
-                    { Emit(Op::ShiftRightLogical, m_uint, { word0, m_module.ConstantU(4) }),
-                      Emit(Op::IMul, m_uint, { index, m_module.ConstantU(op.Stride() / 4) }) });
+                m_dataTexel = Emit(Op::ShiftRightLogical, m_uint, { vertexBytes, m_module.ConstantU(4) });
                 m_dataTexels.clear();
             }
             else
             {
-                Id stride = m_module.ConstantU(op.Stride());
                 Module::Emit(m_module.Code(), Op::Store,
-                             { m_lastFetchBase, Emit(Op::IAdd, m_uint,
-                                 { base, Emit(Op::IMul, m_uint, { index, stride }) }) });
+                             { m_lastFetchBase, Emit(Op::ShiftRightLogical, m_uint,
+                                 { vertexBytes, m_module.ConstantU(2) }) });
             }
         }
         if (!m_haveFetchBase) { Fail("mini vertex fetch with no preceding full fetch", 0); return; }

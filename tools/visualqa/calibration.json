@@ -1,5 +1,5 @@
 {
- "about": "The labelled recordings the checks' numbers were set against. The files are private captures of the game and are not in the repository: --root names the folder they are kept in. 'faults' lists the checks that must fail a recording; without it the recording must pass. 'menu' leaves the play-only checks out, as the log does in a run. 'mask' is 'touch' for a recording with the app's touch controls on it. A whole run has its 'log', the 'offset' of its recording in the run, and its scenario's 'play_from' and 'combat_from' (report.json has them).",
+ "about": "The labelled recordings the checks' numbers were set against. The files are private captures of the game and are not in the repository: --root names the folder they are kept in. 'faults' lists the checks that must fail a recording; without it the recording must pass. 'menu' leaves the play-only checks out, as the log does in a run. 'mask' is 'touch' for a recording with the app's touch controls on it. A whole run has its 'log', the 'offset' of its recording in the run, and its scenario's 'play_from' and 'combat_from' (report.json has them), and 'block_wall' where the scenario says its map has a wall of blocks a block's size.",
  "recordings": [
   {"file": "aw/flip-flicker.mp4", "mask": "touch", "menu": true, "faults": ["flicker"],
    "what": "Advanced Warfare's lobby on a Retroid Pocket Flip 2, the owner's recording: the whole frame 13 levels brighter for single frames (the gamma ramp fault fixed in 61ca59d)"},
@@ -74,6 +74,10 @@
   {"file": "runs/flip_mw3-survival.mp4", "log": "runs/flip_mw3-survival.log", "offset": 50.65, "play_from": 70, "combat_from": 70,
    "what": "Survival on Dome"},
   {"file": "runs/flip_cod4-campaign.mp4", "log": "runs/flip_cod4-campaign.log", "offset": 50.65, "play_from": 65, "combat_from": 65,
-   "what": "The Bog at night: tracer fire and flares"}
+   "what": "The Bog at night: tracer fire and flares"},
+  {"file": "runs/flip_zm-glass-walls.mp4", "log": "runs/flip_zm-glass-walls.log", "offset": 64.64, "play_from": 80, "combat_from": 95, "block_wall": true,
+   "what": "a zombies map on a Retroid Pocket Flip 2 (8 December 2026), no fault: three walls of glass blocks of the renderer's block size, 26 to 38 px a side, which the block check counts as lattices in 1, 11 and 4 frames while the view turns and the player walks; the walls are the map's and move with the picture"},
+  {"file": "runs/flip_zm-glass-walls_b.mp4", "log": "runs/flip_zm-glass-walls_b.log", "offset": 64.69, "play_from": 80, "combat_from": 95, "block_wall": true,
+   "what": "the same map again: one of the walls, a lattice in 7 frames"}
  ]
 }

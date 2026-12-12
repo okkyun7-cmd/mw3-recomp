@@ -10,10 +10,13 @@
 #include "../spin_counts.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <cstring>
 #include <map>
+#include <string>
 #include <thread>
 #include <unordered_map>
 
@@ -26,6 +29,15 @@ namespace kernel
         // The event that was pulsed while this thread waited on it: the wait
         // is over though the event is not left set (Event::Pulse).
         const Dispatcher* pulsed = nullptr;
+        // The event whose set let this thread go while it waited on it,
+        // where a set does (Event::Set): the wait is over as that event's,
+        // whatever has become of the event by the time the thread runs.
+        // With it the event's count of resets at that moment.
+        Event* letGoBy = nullptr;
+        uint32_t resetsThen = 0;
+        // The thread waits for all of its objects at once: no one set lets
+        // it go, it looks again when an object changes.
+        bool all = false;
     };
 }
 
@@ -36,6 +48,10 @@ namespace
     using Clock = std::chrono::steady_clock;
 
     std::mutex g_dispatcher;
+
+    // Waits an event's set ended though the event was reset before the
+    // waiting thread had run (Event::Set, Wait).
+    std::atomic<uint32_t> g_wakesKept{ 0 };
 
     std::mutex g_handleLock;
     std::unordered_map<uint32_t, std::shared_ptr<Object>> g_handles;
@@ -209,14 +225,50 @@ void kernel::Event::Satisfy(uintptr_t)
     }
 }
 
+// Whether a set lets the waiting threads go itself (below): the title's
+// (T_SET_LETS_GO), or what MW2_SET_LETS_GO says.
+bool kernel::SetLetsGo()
+{
+    static const bool on = env::Number("MW2_SET_LETS_GO", T_SET_LETS_GO) != 0;
+    return on;
+}
+
+// The console's kernel lets the threads that wait for an event go at the set
+// itself (KeSetEvent), not when they next look at the event: a notification
+// event lets go every thread that waits for any one of its objects and stays
+// set; an event that resets itself goes to the first of them and is never
+// left set, so a thread that polls it a moment later finds nothing, and with
+// nobody waiting it is set for whoever comes. A reset that follows before
+// those threads have run takes nothing back.
+//
+// Without that (T_SET_LETS_GO 0, as every title before December 2026 runs)
+// the set is the event's state and a wake-up, and a thread sees it only if
+// it runs before the state changes again. A title whose main thread hands
+// something to another thread with a set and takes it back with a reset and
+// a wait for that thread's answer then stops for good where the reset comes
+// first: the other thread sleeps on, and the main thread waits for an answer
+// nobody gives (tests/kernel_objects_test.cpp).
 bool kernel::Event::Set(const char* thread, uint32_t lr)
 {
     std::lock_guard held(g_dispatcher);
     const bool was = signalled;
-    signalled = true;
     setCounter++;
     lastSignalerThread = thread ? thread : crash::CurrentThreadName();
     lastSignalerLr = lr;
+    if (SetLetsGo())
+    {
+        bool taken = false;
+        for (WaitBlock* waiter : waiters)
+        {
+            if (waiter->all || waiter->letGoBy || waiter->pulsed) continue;
+            waiter->letGoBy = this;
+            waiter->resetsThen = resetCounter;
+            waiter->wake.notify_one();
+            if (!manualReset) { taken = true; break; }
+        }
+        if (taken) return was;
+    }
+    signalled = true;
     if (guestHeader) *GuestPtr<be32>(guestHeader + 4) = 1;
     Wake();
     return was;
@@ -236,7 +288,7 @@ bool kernel::Event::Pulse(const char* thread, uint32_t lr)
     // that resets itself; one that waits later finds the event not set.
     for (WaitBlock* waiter : waiters)
     {
-        if (waiter->pulsed) continue;
+        if (waiter->pulsed || waiter->letGoBy) continue;
         waiter->pulsed = this;
         waiter->wake.notify_one();
         if (!manualReset) break;
@@ -300,8 +352,11 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
     if (poll) spins::Note(spins::kPoll);
     const uintptr_t me = CurrentThread();
     WaitBlock block;
+    block.all = all;
     bool registered = false;
     uint32_t result = X_STATUS_TIMEOUT;
+    bool kept = false;
+    uint32_t keptOf = 0;
 
     std::unique_lock held(g_dispatcher);
     for (;;)
@@ -319,6 +374,34 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
         }
         else
         {
+            // An event whose set let this thread go while it waited ends the
+            // wait as its own, with nothing left to take: the event may have
+            // been reset since, or went to this thread and was never left
+            // set (Event::Set).
+            if (Event* event = block.letGoBy)
+            {
+                result = 0;
+                while (result + 1 < count && objects[result] != event) result++;
+                // Counted where a look at its objects now would have left
+                // the thread asleep: the event was reset before the thread
+                // ran and, a notification event, nothing it waits for is
+                // set.
+                bool lost = event->resetCounter != block.resetsThen;
+                if (event->manualReset)
+                    for (uint32_t i = 0; lost && i < count; i++) lost = !objects[i]->Signalled(me);
+                if (lost)
+                {
+                    g_wakesKept++;
+                    // Said the first time for each event; the end of the
+                    // run has the counts.
+                    if (event->keptCounter++ == 0)
+                    {
+                        kept = true;
+                        keptOf = event->handle ? event->handle : event->guestHeader;
+                    }
+                }
+                break;
+            }
             uint32_t i = 0;
             while (i < count && !objects[i]->Signalled(me)) i++;
             if (i < count)
@@ -352,6 +435,14 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
             list.erase(std::find(list.begin(), list.end(), &block));
         }
     held.unlock();
+    // A wake-up that looking at the event's state would have lost
+    // (Event::Set): the event's first is said as it happens.
+    if (kept)
+    {
+        const char* name = crash::CurrentThreadName();
+        LOGK("sync: the set of event %08X ended the wait of '%s' though the event was reset before the thread had"
+             " run, for the first time (T_SET_LETS_GO)", keptOf, name ? name : "a thread");
+    }
     // A poll -- no time to wait -- that finds nothing gives the processor to
     // a thread ready for it (T_POLL_YIELD, or T_SMALL_POLL_YIELD on the class
     // of device a title's polls were measured on and on every device while
@@ -373,6 +464,44 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
 }
 
 void kernel::HoldWhileAway() { away::WaitWhilePaused(); }
+
+uint32_t kernel::WakesKept() { return g_wakesKept.load(std::memory_order_relaxed); }
+
+// How many, and the events it was most often: which, how each was made and
+// what of its sets that was. One line, since the log counts lines that
+// differ in their numbers alone as one line repeated. An event with a
+// handle only; the counts are read without the dispatcher lock if a
+// stopped thread holds it.
+void kernel::ReportWakesKept()
+{
+    const uint32_t kept = WakesKept();
+    if (!kept) return;
+    std::vector<std::shared_ptr<Object>> objects;
+    {
+        std::lock_guard held(g_handleLock);
+        for (const auto& entry : g_handles) objects.push_back(entry.second);
+    }
+    std::vector<const Event*> events;
+    std::unique_lock held(g_dispatcher, std::try_to_lock);
+    for (const auto& object : objects)
+        if (const auto* event = dynamic_cast<const Event*>(object.get()); event && event->keptCounter)
+            events.push_back(event);
+    std::sort(events.begin(), events.end(),
+              [](const Event* a, const Event* b) { return a->keptCounter > b->keptCounter; });
+    std::string which;
+    for (size_t i = 0; i < events.size() && i < 6; i++)
+    {
+        const Event& e = *events[i];
+        char text[160];
+        std::snprintf(text, sizeof text, "%s event %08X (%s, made at %08X) %u of its %u sets", i ? ";" : ":",
+                      e.handle, e.manualReset ? "a notification event" : "one that resets itself",
+                      e.creatorLr, e.keptCounter, e.setCounter);
+        which += text;
+    }
+    LOGI("sync: %u waits were ended by an event's set though the event was reset before the waiting thread"
+         " had run; the console's kernel lets the thread go at the set, and so does this (T_SET_LETS_GO)%s",
+         kept, which.c_str());
+}
 
 // The processor to whoever is ready for it. A thread that yields again
 // within 50 microseconds of its last yield is spinning, and sleeps instead

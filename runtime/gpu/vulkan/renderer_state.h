@@ -209,6 +209,13 @@ namespace vk::renderer::detail
         // microcode built to undo the curve in them
         // (bindings::ReadBackProgram). The consumer's thread only.
         uint32_t readBack = 0;
+        // A pixel program built with the generated parameter ahead of any
+        // draw with it (ShaderAhead, for a pipeline of the level's list):
+        // the temporary, until the first draw that asks for it has the
+        // program without it superseded as a draw's own build of it does
+        // (ShaderFor, Supersede); shader::kNoParamGen otherwise. Under
+        // the shaders' lock.
+        uint32_t paramGenAhead = shader::kNoParamGen;
     };
 
     // What a pipeline's output stage is built from: the blend, the write mask,
@@ -346,6 +353,10 @@ namespace vk::renderer::detail
         // a tile-based GPU loads and stores every tile of the area, drawn
         // into or not. A Mali's default; MW2_TIGHT_PASSES=1 or 0 says.
         bool tightPasses = false;
+        bool smallMaliFrame = false;  // the 960x540 CoD4 campaign configuration
+        // CoD4's 960-wide frame passes need no depth/stencil attachment for
+        // draws that neither use nor update it. Zero keeps the old path.
+        uint32_t maliFramePitch = 0;
         // A pixel program drawn with the alpha test off is the one built
         // without it (bindings::UntestedProgram): no discard, so the depth
         // is tested and written before the program runs and hidden pixels
@@ -354,9 +365,13 @@ namespace vk::renderer::detail
         bool untestedPrograms = false;
         // The pipelines the title's levels are known to be drawn with
         // (known_pipelines.h) are compiled as its loader hands over their
-        // programs. On by default on the class of device the lists were
-        // made on (renderer.cpp); MW2_KNOWN_PIPELINES=0|1 says.
+        // programs. On by default on the classes of device the lists were
+        // measured on (renderer.cpp); MW2_KNOWN_PIPELINES=0|1 says.
         bool knownPipelines = false;
+        // And of them the ones the lists' runs drew only with the sun's
+        // shadows on, where the shadows may come on in this run
+        // (vk::known::ShadowEntries).
+        bool knownShadows = false;
         // A pixel program drawn where the title asks for the generated
         // parameter and reads its temporary is the one built with it
         // (bindings::ParamGenProgram). On unless MW2_NO_PARAM_GEN=1.
@@ -368,9 +383,13 @@ namespace vk::renderer::detail
         bool depthOnlyStays = false;
         // The frame reaches the image the window is shown through the
         // display's colour table in one rendering instance
-        // (vk::display::Draw), not a copy and a compute pass over it: a
-        // Mali's default, MW2_FRAME_DRAWN=0|1 for any chip.
+        // (vk::display::Draw), not a copy and a compute pass over it: the
+        // default on a Mali and an Adreno, MW2_FRAME_DRAWN=0|1 for any chip.
         bool frameDrawn = false;
+        // A draw's vertex index offset is added to its vertices (DrawIndexOffset):
+        // the title's T_INDEX_OFFSET (title.h), MW2_INDEX_OFFSET=0|1 for any
+        // title (renderer.cpp).
+        bool indexOffset = false;
         // A draw that binds another pipeline sets the depth and stencil
         // tests, the stencil reference and masks, culling and the depth bias
         // again (bind_state.h): a Mali-G57's driver did not keep them across
@@ -783,6 +802,7 @@ namespace vk::renderer::detail
             // the usual ones, and on a Mali the three below (MW2_SCENE_FLOOR
             // and MW2_SCENE_CEILING say; scene_share::Plan).
             uint32_t levels = scene_share::kUsualLevels, top = 0;
+            uint32_t usualLevels = scene_share::kUsualLevels;
             bool on = false;
             // MW2_SCENE_SHARE: no stepping, one step, or it and the whole
             // scene in turn every so many frames.
@@ -1004,6 +1024,15 @@ namespace vk::renderer::detail
         // Draws that found their slot's share of the arena full and were
         // made in the next slot's instead (vk::renderer::Draw).
         uint64_t arenaSpills = 0;
+        // Copies of a vertex window whose biased byte base wrapped below the
+        // share's start (vertex_window::Dword): the vertex program adds the
+        // vertex's byte displacement before shifting to dwords, so these read
+        // right on every driver; counted for the report.
+        // Draws whose vertex indices the chip clamps to its bounds or wraps
+        // through its 24 bits, so the mapping is not the offset added to each
+        // index (vertex_window::Index): they are mapped per index and, for a
+        // draw without indices, given an index buffer of their own.
+        uint64_t windowsWrappedBase = 0, drawsPastIndexBounds = 0;
         uint64_t arenaWritten[kArenaKinds]{}, arenaReused[kArenaKinds]{};
         // The most of a share its kept vertex data took, and how often a
         // slot let the ranges it had not drawn from lately go, or all of
@@ -1087,6 +1116,9 @@ namespace vk::renderer::detail
     // A reason more than one file skips for. A reason's address is its key
     // (State::skipped), and a literal's is its own file's.
     inline constexpr char kArenaFull[] = "frame arena full";
+    // A draw whose indices and vertex index offset together leave the
+    // chip's 24 bits (vertex_window::Reach).
+    inline constexpr char kIndexOutOfReach[] = "vertex index offset takes its indices out of the chip's 24 bits";
 
     // Where draws read and write an attachment: colour at the output stage,
     // depth and stencil at both tests -- the late one for a shader that can
@@ -1226,6 +1258,15 @@ namespace vk::renderer::detail
         return on;
     }
 
+    // The vertex index offset (gpu::IndexOffset) as the renderer applies it:
+    // the register where the title draws by it (State::indexOffset), else
+    // nought, which is a draw's path as the published build made it
+    // (vertex_window.h: an offset of nought is no offset at all).
+    inline int32_t DrawIndexOffset(const gpu::RegisterFile& r)
+    {
+        return g.indexOffset ? gpu::IndexOffset(r) : 0;
+    }
+
     // The name of the pixel shader of a draw that leaves no colour behind
     // (shader_build.h).
     inline uint64_t NoPixelHash()
@@ -1287,10 +1328,9 @@ namespace vk::renderer::detail
     void DestroyTarget(Target& target);
     // A new target leaves UNDEFINED and is cleared before a pass loads it.
     void ClearNewTarget(Target& target);
-    // Opens a rendering instance over the two targets (closing the one open,
-    // if it is another), with the barriers a render pass's dependencies were.
-    void BeginRendering(Target& colour, const Target& depth, uint32_t width,
-                        uint32_t height);
+    // Opens a rendering instance over colour and (when used) depth/stencil,
+    // closing the previous instance.
+    void BeginRendering(Target& colour, const Target* depth, uint32_t width, uint32_t height);
     // After a segment boundary left to the recorder: opens the instance the
     // consumer has open again, if the boundary closed it.
     void ResumeRendering();
@@ -1421,6 +1461,8 @@ namespace vk::renderer::detail
         uint32_t entries = 0;   // how many it has: one for every 65,536 vertices it spans
         uint32_t base = 0;      // the guest index its first entry starts from
         const char* refused = nullptr;   // why it has no place, for Skip
+        bool indexed = false;  // the place has an index buffer: the draw is made indexed
+        bool nonlinear = false; // the chip clamps or wraps some of the draw's indices
     };
     // `entries` of the draw table for a draw whose index values, less `base`,
     // go up to `span`.
@@ -1431,8 +1473,16 @@ namespace vk::renderer::detail
     void WriteDrawTable(const DrawPlace& place, uint32_t record, const shader::Translation& program);
     // The dwords of a draw table entry on this device.
     uint32_t TableWords();
-    DrawPlace WriteIndices(uint32_t address, uint32_t count, bool wide,
+    // The chip adds an offset to each index, keeps 24 bits, then clamps to its
+    // bounds (vertex_window::Index). `lowest` and `highest` come back as the
+    // vertices the draw reaches after that mapping.
+    DrawPlace WriteIndices(const gpu::RegisterFile& r, uint32_t address, uint32_t count, bool wide,
                            uint32_t& lowest, uint32_t& highest);
+    // The same for a draw without indices, whose vertices the chip counts from
+    // the offset: an index buffer of the mapped vertices when they do not map
+    // consecutively (vertex_window::Reach).
+    DrawPlace WriteCountedIndices(const gpu::RegisterFile& r, uint32_t count,
+                                  uint32_t& lowest, uint32_t& highest);
     DrawPlace WriteRectangleIndices(uint32_t rectangles);
 
     // ---- renderer_pipelines.cpp ----

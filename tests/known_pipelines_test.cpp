@@ -55,10 +55,41 @@ namespace
 #include "known_mw3mp.inc"
         {},
     };
+    constexpr Pipeline kModernWarfare3[] = {
+#include "known_mw3.inc"
+        {},
+    };
+    constexpr Pipeline kAdvancedWarfare[] = {
+#include "known_aw.inc"
+        {},
+    };
+    constexpr Pipeline kBlackOps3Zombies[] = {
+#include "known_bo3zm.inc"
+        {},
+    };
+
+    // Every list the app carries, a title each, without the array's end.
+    struct Carried
+    {
+        const char* title;
+        std::span<const Pipeline> list;
+    };
+    template <size_t N> constexpr std::span<const Pipeline> Listed(const Pipeline (&list)[N]) { return { list, N - 1 }; }
+    const Carried kCarried[] = {
+        { "Black Ops", Listed(kBlackOps) },
+        { "Black Ops' multiplayer", Listed(kBlackOpsMultiplayer) },
+        { "Call of Duty 4", Listed(kCallOfDuty4) },
+        { "Call of Duty 4's multiplayer", Listed(kCallOfDuty4Multiplayer) },
+        { "Modern Warfare 3", Listed(kModernWarfare3) },
+        { "Modern Warfare 3's multiplayer", Listed(kModernWarfare3Multiplayer) },
+        { "Advanced Warfare", Listed(kAdvancedWarfare) },
+        { "Black Ops III's zombies", Listed(kBlackOps3Zombies) },
+    };
 
     // A list as the app may carry it: no pipeline twice, none without a program, one colour target's mask, a
-    // sample count, one depth format (a list is one device's: StartKnown takes or leaves it by that format), and
-    // not empty, which a list written from logs that built nothing would be.
+    // sample count, one depth format (the devices a list's runs were on share it, and StartKnown takes or leaves a
+    // list by that format), no mark but kShadowsOnly, and not empty, which a list written from logs that built
+    // nothing would be.
     void CheckList(const char* title, std::span<const Pipeline> list)
     {
         std::set<std::tuple<uint64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>> seen;
@@ -72,12 +103,20 @@ namespace
             Check(p.vertexShader && p.pixelShader, std::string(title) + ": a pipeline without a program");
             Check(p.colourMask <= 0xF, std::string(title) + ": a colour mask of more than one target");
             Check(p.samples >= 1 && p.samples <= 8, std::string(title) + ": a sample count that is none");
+            Check(p.flags == 0 || p.flags == vk::known::kShadowsOnly, std::string(title) + ": a mark the runtime has no use for");
             if (p.depthFormat)
             {
                 Check(!depth || depth == p.depthFormat, std::string(title) + ": two depth formats in one list");
                 depth = p.depthFormat;
             }
         }
+    }
+
+    uint32_t ShadowsOnly(std::span<const Pipeline> list)
+    {
+        uint32_t marked = 0;
+        for (const Pipeline& p : list) marked += (p.flags & vk::known::kShadowsOnly) != 0;
+        return marked;
     }
 }
 
@@ -158,6 +197,50 @@ int main()
               "an empty list names no program");
     }
 
+    // A pixel program drawn with the generated parameter in a temporary (bindings::ParamGenProgram): Black Ops III
+    // draws many of its programs so (294 of the 836 records of a Thor's Shadows of Evil cache were of programs it went
+    // on to draw with the parameter), and a list that could not name them would have those built at the draw.
+    // The name differs from the program's (or its name with slots) in the top half alone, so a program whose hash
+    // is near the end of its low half, with slots that carry into the top, is found as well.
+    {
+        constexpr uint64_t kCarrying = 0x2468'ACE0'FFFF'FFF0ull;
+        const uint64_t plain3 = vk::bindings::ParamGenProgram(kPixel, 3);
+        const uint64_t slots7 = vk::bindings::ParamGenProgram(vk::bindings::ReadBackProgram(kPixel, 0x5), 7);
+        const uint64_t carried = vk::bindings::ParamGenProgram(vk::bindings::ReadBackProgram(kCarrying, 0x30), 15);
+        const uint64_t untestedGen = vk::bindings::UntestedProgram(vk::bindings::ParamGenProgram(kUntested, 2));
+        const Pipeline generated[] = {
+            { kVertex, plain3, 37, 129, 3, 0x00010001, 0xF, 1 },
+            { kVertex, slots7, 37, 129, 3, 0x00010001, 0xF, 1 },
+            { kVertex, kPixel, 37, 129, 3, 0x00010001, 0xF, 1 },
+            { kVertex, carried, 37, 129, 3, 0x00010001, 0xF, 1 },
+            { kVertex, untestedGen, 37, 129, 3, 0x00010001, 0xF, 1 },
+        };
+        const Names withParameter{ std::span<const Pipeline>(generated) };
+        Check(Of(withParameter, true, kPixel) == std::set<uint64_t>{ kPixel, plain3, slots7 },
+              "a pixel program is found by its names with the generated parameter, with and without slots");
+        Check(Of(withParameter, true, kCarrying) == std::set<uint64_t>{ carried },
+              "a program whose slots carry into the top half is found with the parameter too");
+        Check(Of(withParameter, true, kUntested).empty() && Of(withParameter, true, kOther).empty(),
+              "the parameter's names without the alpha test, and other programs', are not this one's");
+        Check(Of(withParameter, false, kPixel).empty(), "a pixel program's names are not a vertex program's");
+        size_t calls = 0;
+        Check(withParameter.Of(true, kPixel, [&](uint64_t) { calls++; }) == 3 && calls == 3,
+              "three names with and without the parameter are offered three times");
+
+        const auto variant = [](const Variant& v, uint32_t slots, uint32_t reg) {
+            return v.named && v.readBack == slots && !v.unclipped && v.paramGen == reg;
+        };
+        Check(variant(VariantOf(true, plain3, kPixel), 0, 3), "the parameter in temporary 3, no slots");
+        Check(variant(VariantOf(true, slots7, kPixel), 0x5, 7), "the parameter in temporary 7, slots 0 and 2");
+        Check(variant(VariantOf(true, carried, kCarrying), 0x30, 15), "the parameter in temporary 15, slots carried");
+        Check(variant(VariantOf(true, kPixel, kPixel), 0, UINT32_MAX) &&
+                  variant(VariantOf(true, readBack, kPixel), 0x5, UINT32_MAX),
+              "a name without the parameter says none (shader::kNoParamGen)");
+        Check(!VariantOf(true, plain3, kOther).named && !VariantOf(true, untestedGen, kUntested).named &&
+                  !VariantOf(false, plain3, kPixel).named,
+              "a name with the parameter of another program, or without the alpha test, or of a vertex program, is not one");
+    }
+
     // Where the programs go. Modern Warfare 3's multiplayer had every program built by the workers before it had
     // a list; with one in use it keeps those the list names for the list's pipelines, and a map the list was not
     // made from (the list is Dome's) loads programs it has no name for, which only the workers would build before
@@ -205,18 +288,7 @@ int main()
             z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
             return z ^ (z >> 31);
         };
-        const struct
-        {
-            const char* title;
-            std::span<const Pipeline> list;
-        } titles[] = {
-            { "Black Ops", { kBlackOps, std::size(kBlackOps) - 1 } },
-            { "Black Ops' multiplayer", { kBlackOpsMultiplayer, std::size(kBlackOpsMultiplayer) - 1 } },
-            { "Call of Duty 4", { kCallOfDuty4, std::size(kCallOfDuty4) - 1 } },
-            { "Call of Duty 4's multiplayer", { kCallOfDuty4Multiplayer, std::size(kCallOfDuty4Multiplayer) - 1 } },
-            { "Modern Warfare 3's multiplayer", { kModernWarfare3Multiplayer, std::size(kModernWarfare3Multiplayer) - 1 } },
-        };
-        for (const auto& [title, theList] : titles)
+        for (const auto& [title, theList] : kCarried)
         {
             const Names listed{ theList };
             std::set<uint64_t> vertex, pixel;
@@ -252,39 +324,60 @@ int main()
         }
     }
 
-    CheckList("Black Ops", { kBlackOps, std::size(kBlackOps) - 1 });
-    CheckList("Black Ops' multiplayer", { kBlackOpsMultiplayer, std::size(kBlackOpsMultiplayer) - 1 });
-    CheckList("Call of Duty 4's multiplayer", { kCallOfDuty4Multiplayer, std::size(kCallOfDuty4Multiplayer) - 1 });
-    CheckList("Call of Duty 4", { kCallOfDuty4, std::size(kCallOfDuty4) - 1 });
-    CheckList("Modern Warfare 3's multiplayer",
-              { kModernWarfare3Multiplayer, std::size(kModernWarfare3Multiplayer) - 1 });
+    for (const auto& [title, theList] : kCarried) CheckList(title, theList);
 
-    // Where MW2_KNOWN_PIPELINES is unset (renderer.cpp): a list is used on a Mali of one or two shader cores and nowhere else, in every title the app has a
-    // list for, Black Ops' multiplayer included (the K56's six runs of c3gate2: CHANGELOG.md); a build with no list never uses one.
+    // The sun's shadows' own pipelines: The Bog's on the Flip 2 and Black Tuesday's on the Thor, which the K56's runs
+    // never drew; none in Advanced Warfare's (no run turned them on), none in Black Ops III's (its shadows are the
+    // title's, and its logs say nothing of them), none in the lists of the K56's alone.
+    Check(ShadowsOnly(Listed(kCallOfDuty4)) == 58 && ShadowsOnly(Listed(kModernWarfare3)) == 91,
+          "The Bog's and Black Tuesday's shadowed pipelines are marked");
+    Check(!ShadowsOnly(Listed(kAdvancedWarfare)) && !ShadowsOnly(Listed(kBlackOps3Zombies)) &&
+              !ShadowsOnly(Listed(kBlackOps)) && !ShadowsOnly(Listed(kBlackOpsMultiplayer)) &&
+              !ShadowsOnly(Listed(kCallOfDuty4Multiplayer)) && !ShadowsOnly(Listed(kModernWarfare3Multiplayer)),
+          "a list whose runs never drew with the shadows on marks nothing");
+
+    // Where MW2_KNOWN_PIPELINES is unset (renderer.cpp): a list is used on a Mali of one or two shader cores and on an Adreno under Turnip, and nowhere
+    // else, in every title the app has a list for, Black Ops' multiplayer included (the K56's six runs of c3gate2: CHANGELOG.md); a build with no list
+    // never uses one.
     {
         using vk::known::OnByDefault;
         using vk::known::Title;
         using vk::known::TitleDefault;
-        const Title withList[] = { Title::BlackOps, Title::BlackOpsMultiplayer, Title::CallOfDuty4, Title::CallOfDuty4Multiplayer,
-                                   Title::ModernWarfare3Multiplayer };
+        const Title withList[] = { Title::BlackOps,      Title::BlackOpsMultiplayer,       Title::CallOfDuty4,     Title::CallOfDuty4Multiplayer,
+                                   Title::ModernWarfare3, Title::ModernWarfare3Multiplayer, Title::AdvancedWarfare, Title::BlackOps3Zombies };
         for (const Title title : withList)
         {
             Check(TitleDefault(title), "a title the app has a list for: its list is on by default");
             for (const bool arm : { false, true })
                 for (const bool smallMali : { false, true })
-                    Check(OnByDefault(arm, smallMali, title) == (arm && smallMali),
-                          "a title with a list: used by default on a small Mali and nowhere else");
+                    for (const bool turnip : { false, true })
+                        Check(OnByDefault(arm, smallMali, turnip, title) == ((arm && smallMali) || turnip),
+                              "a title with a list: used by default on a small Mali and under Turnip, and nowhere else");
         }
         for (const bool arm : { false, true })
             for (const bool smallMali : { false, true })
-                Check(!OnByDefault(arm, smallMali, Title::None), "a build with no list never uses one by default");
+                for (const bool turnip : { false, true })
+                    Check(!OnByDefault(arm, smallMali, turnip, Title::None), "a build with no list never uses one by default");
         Check(TitleDefault(Title::BlackOpsMultiplayer), "Black Ops' multiplayer: the list is on by default");
     }
 
+    // The entries drawn only with the sun's shadows on: asked for where the player turned the shadows on, and unset
+    // (the adaptive rule) everywhere but a Mali of one or two shader cores, where it never turned them on; never where
+    // the player turned them off.
+    {
+        using vk::known::ShadowEntries;
+        for (const bool smallMali : { false, true })
+        {
+            Check(ShadowEntries(1, smallMali), "the shadows on: their pipelines are built ahead");
+            Check(!ShadowEntries(0, smallMali), "the shadows off: theirs are left out");
+        }
+        Check(ShadowEntries(-1, false) && !ShadowEntries(-1, true),
+              "the shadows the runtime's: built ahead but on a small Mali, where they never come on");
+    }
+
     if (g_failures) return 1;
-    std::printf("known pipelines: %zu of Black Ops, %zu of its multiplayer, %zu of Call of Duty 4's multiplayer,"
-                " %zu of its campaign, %zu of Modern Warfare 3's multiplayer\n",
-                std::size(kBlackOps) - 1, std::size(kBlackOpsMultiplayer) - 1, std::size(kCallOfDuty4Multiplayer) - 1,
-                std::size(kCallOfDuty4) - 1, std::size(kModernWarfare3Multiplayer) - 1);
+    std::printf("known pipelines:");
+    for (const auto& [title, theList] : kCarried) std::printf(" %zu of %s (%u with the shadows),", theList.size(), title, ShadowsOnly(theList));
+    std::printf("\n");
     return 0;
 }

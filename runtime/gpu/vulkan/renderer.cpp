@@ -49,6 +49,7 @@ void vk::renderer::StoodForPipelines(uint64_t& microseconds, uint64_t& times) { 
 #include "../../log.h"
 #include "../../report.h"
 #include "../../render_size.h"
+#include "../../title.h"
 #ifdef MW2_ANDROID
 #include "../../android/android.h"
 #endif
@@ -269,6 +270,16 @@ bool vk::renderer::Initialise()
         g.stencilUnresolved = depthResolve && (resolve.independentResolveNone || resolve.independentResolve);
         {
             constexpr uint32_t kArm = 0x13B5;
+#if defined(COD4_TITLE) && !defined(COD4_TITLE_MP)
+            g.smallMaliFrame = properties.vendorID == kArm && SmallMali() &&
+                               !vk::pipeline::LegacyMode() && render::Frame() == render::kSmallFrame;
+            const char* const framePass = env::Text("MW2_MALI_FRAME_PASS");
+            g.maliFramePitch = g.smallMaliFrame && (!framePass || env::Flag("MW2_MALI_FRAME_PASS"))
+                ? render::kSmallFrame.width : 0;
+            if (g.maliFramePitch)
+                LOGI("renderer: CoD4's small Mali frame draws without unused depth/stencil (%s)",
+                     framePass ? "MW2_MALI_FRAME_PASS" : "default");
+#endif
             const char* const asked = env::Text("MW2_TIGHT_PASSES");
             g.tightPasses = asked ? env::Flag("MW2_TIGHT_PASSES") : properties.vendorID == kArm;
             if (g.tightPasses)
@@ -317,16 +328,22 @@ bool vk::renderer::Initialise()
             // The pipelines the title's levels are known to be drawn with are
             // compiled as its loader hands over their programs
             // (known_pipelines.h, State::knownPipelines). Unset: on the
-            // class of device the lists were made and measured on, where a
-            // first visit compiles its pipelines one at a time for a tenth
-            // to a third of a second each; every other device compiles each
-            // at its first draw, as before. MW2_KNOWN_PIPELINES=1 or 0 says
-            // otherwise, and StartKnown has the rest of what a list needs.
+            // classes of device the lists were measured on -- a Mali of one or
+            // two shader cores, where a first visit compiles its pipelines for
+            // a tenth to a third of a second each, and an Adreno under Turnip,
+            // which builds whole pipelines -- and every other device compiles
+            // each at its first draw, as before. MW2_KNOWN_PIPELINES=1 or 0
+            // says otherwise, and StartKnown has the rest of what a list needs.
+            // The list's entries drawn only with the sun's shadows on are
+            // asked for where the shadows may come on (vk::known::ShadowEntries).
             {
                 const char* const known = env::Text("MW2_KNOWN_PIPELINES");
                 g.knownPipelines = AsyncPipelines() && (known ? env::Flag("MW2_KNOWN_PIPELINES")
                                                               : vk::known::OnByDefault(properties.vendorID == kArm, SmallMali(),
+                                                                                       vk::pipeline::Turnip(),
                                                                                        vk::known::ThisTitle()));
+                const int shadows = env::Text("MW2_SHADOWS") ? (env::Flag("MW2_SHADOWS") ? 1 : 0) : -1;
+                g.knownShadows = vk::known::ShadowEntries(shadows, SmallMali());
             }
             g.paramGen = !env::Flag("MW2_NO_PARAM_GEN");
             if (!g.paramGen)
@@ -345,12 +362,29 @@ bool vk::renderer::Initialise()
                 LOGI("renderer: barriers name the fragment stage alone for what shaders sample, until a vertex"
                      " program samples a texture (%s)", reads ? "MW2_FRAGMENT_READS" : "a Mali");
             }
+            // A tiler's default: on an Adreno 650 (Retroid Pocket Flip 2) the
+            // copy and the compute pass were 1.37 of 8.22 ms of the chip a
+            // frame, and with the one instance The Bog ran 158.4 frames a
+            // second uncapped against 142.5; the picture is the same
+            // (docs/rendering.md, "Gamma": the display colour table).
+            constexpr uint32_t kQualcomm = 0x5143;
             const char* const drawn = env::Text("MW2_FRAME_DRAWN");
-            g.frameDrawn = drawn ? env::Flag("MW2_FRAME_DRAWN") : properties.vendorID == kArm;
+            g.frameDrawn = drawn ? env::Flag("MW2_FRAME_DRAWN")
+                                 : properties.vendorID == kArm || properties.vendorID == kQualcomm;
             if (g.frameDrawn) vk::display::WillDraw();
             if (g.frameDrawn)
                 LOGI("renderer: the frame is drawn through the display's colour table into the image the window"
-                     " is shown (%s)", drawn ? "MW2_FRAME_DRAWN" : "a Mali");
+                     " is shown (%s)", drawn ? "MW2_FRAME_DRAWN" : properties.vendorID == kArm ? "a Mali" : "an Adreno");
+            // A draw's vertex index offset, where the title draws by it
+            // (T_INDEX_OFFSET, title.h): said either way, so that a run's log
+            // has which draw path it took.
+            const char* const offset = env::Text("MW2_INDEX_OFFSET");
+            g.indexOffset = offset ? env::Flag("MW2_INDEX_OFFSET") : T_INDEX_OFFSET != 0;
+            LOGI("renderer: a draw's vertex index offset is %s (%s)",
+                 g.indexOffset ? "added to its vertices"
+                               : "not applied: a draw under one is drawn from its buffer's first vertices, as the"
+                                 " published build drew it",
+                 offset ? "MW2_INDEX_OFFSET" : "this title's T_INDEX_OFFSET");
             // A Mali's alone: the switch turns it off there and on nowhere (bind_state.h).
             g.stateAfterBind = vk::bind_state::SetAgain(
                 properties.vendorID, env::Text("MW2_STATE_AFTER_BIND") && !env::Flag("MW2_STATE_AFTER_BIND"));

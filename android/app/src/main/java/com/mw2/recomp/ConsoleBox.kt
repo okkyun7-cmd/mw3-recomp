@@ -34,6 +34,7 @@ internal object ConsoleBox {
         HIDE_GUN("cg_drawGun 0", R.string.console_hide_gun),
     }
 
+
     /**
      * `god`, `give` and `ufo`: seen to work in Modern Warfare 2's campaign,
      * Call of Duty 4 (both), World at War (campaign, Zombies, multiplayer) and

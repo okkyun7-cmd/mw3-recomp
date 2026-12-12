@@ -30,6 +30,27 @@ namespace
     {
         Counter draws, drawsIndexed, drawsAuto, drawIndices;
         Counter primitiveCount[64];
+        // Draws made under a vertex index offset (VGT_INDX_OFFSET), those of
+        // them without indices, and what the offset was at its least and
+        // most; and the two bounds a vertex index is held between, the upper
+        // at its lowest and the lower at its highest.
+        Counter drawsOffset, drawsOffsetAuto;
+        int32_t offsetLeast = INT32_MAX, offsetMost = INT32_MIN;
+        uint32_t upperBoundLowest = UINT32_MAX, lowerBoundHighest = 0;
+        // What those draws are, by primitive and shaders: the first eight
+        // kinds met, each with its draws, the least and most it drew and
+        // was offset by, and the mode, colour mask and bounds of its first.
+        struct OffsetKind
+        {
+            uint32_t primitive = 0;
+            bool indexed = false;
+            uint64_t vertex = 0, pixel = 0, draws = 0;
+            uint32_t fewest = UINT32_MAX, most = 0;
+            int32_t least = INT32_MAX, greatest = INT32_MIN;
+            uint32_t mode = 0, mask = 0, lower = 0, upper = 0;
+        };
+        OffsetKind offsetKinds[8];
+        uint32_t offsetKindCount = 0;
 
         // Draws are counted beside presents because a run that presents 60 times
         // a second over a menu and one that presents 60 times a second over a
@@ -212,13 +233,44 @@ namespace
 }
 
 void gpu::detail::CensusDraw(const RegisterFile& r, uint32_t primitive, uint32_t indexCount,
-                             bool indexed, EdramMode mode)
+                             bool indexed, EdramMode mode, uint64_t vertexHash, uint64_t pixelHash)
 {
     g.draws++;
     g.drawsThisFrame++;
     g.primitiveCount[primitive & 63]++;
     g.drawIndices += indexCount;
     (indexed ? g.drawsIndexed : g.drawsAuto)++;
+    if (const int32_t offset = gpu::IndexOffset(r))
+    {
+        g.drawsOffset++;
+        if (!indexed) g.drawsOffsetAuto++;
+        g.offsetLeast = std::min(g.offsetLeast, offset);
+        g.offsetMost = std::max(g.offsetMost, offset);
+        State::OffsetKind* kind = g.offsetKinds;
+        State::OffsetKind* const end = g.offsetKinds + g.offsetKindCount;
+        while (kind != end && !(kind->primitive == primitive && kind->indexed == indexed &&
+                                kind->vertex == vertexHash && kind->pixel == pixelHash))
+            kind++;
+        if (kind == end && g.offsetKindCount < std::size(g.offsetKinds))
+        {
+            g.offsetKindCount++;
+            *kind = { primitive, indexed, vertexHash, pixelHash };
+            kind->mode = uint32_t(mode);
+            kind->mask = r[gpu::RB_COLOR_MASK];
+            kind->lower = r[gpu::VGT_MIN_VTX_INDX];
+            kind->upper = r[gpu::VGT_MAX_VTX_INDX];
+        }
+        if (kind != g.offsetKinds + std::size(g.offsetKinds))
+        {
+            kind->draws++;
+            kind->fewest = std::min(kind->fewest, indexCount);
+            kind->most = std::max(kind->most, indexCount);
+            kind->least = std::min(kind->least, offset);
+            kind->greatest = std::max(kind->greatest, offset);
+        }
+    }
+    g.upperBoundLowest = std::min(g.upperBoundLowest, r[gpu::VGT_MAX_VTX_INDX]);
+    g.lowerBoundHighest = std::max(g.lowerBoundHighest, r[gpu::VGT_MIN_VTX_INDX]);
     if (TracingFrame())
     {
         if (mode == EdramMode::Copy) TraceResolve(r); else TraceSurface(r, mode);
@@ -298,6 +350,23 @@ void gpu::detail::ReportCensus()
          (unsigned long long)g.draws.load(), double(g.draws.load()) / double(frames),
          (unsigned long long)g.drawsIndexed.load(), (unsigned long long)g.drawsAuto.load(),
          (unsigned long long)g.drawIndices.load());
+    if (g.draws)
+        LOGI("gpu: %llu draws under a vertex index offset (%llu of them without indices; offsets %d to %d);"
+             " a vertex index's upper bound was %08X at its lowest, its lower bound %08X at its highest",
+             (unsigned long long)g.drawsOffset.load(), (unsigned long long)g.drawsOffsetAuto.load(),
+             g.drawsOffset ? g.offsetLeast : 0, g.drawsOffset ? g.offsetMost : 0, g.upperBoundLowest,
+             g.lowerBoundHighest);
+    for (uint32_t i = 0; i < g.offsetKindCount; i++)
+    {
+        const State::OffsetKind& kind = g.offsetKinds[i];
+        const char* name = gpu::PrimitiveName(kind.primitive);
+        LOGI("gpu:   %llu of them: %s, %s, %u to %u a draw, offsets %d to %d, shaders %016llX/%016llX; the"
+             " first in EDRAM mode %u, colour mask %X, a vertex index held between %08X and %08X",
+             (unsigned long long)kind.draws, name ? name : "unknown primitive",
+             kind.indexed ? "indexed" : "without indices", kind.fewest, kind.most, kind.least, kind.greatest,
+             (unsigned long long)kind.vertex, (unsigned long long)kind.pixel, kind.mode, kind.mask, kind.lower,
+             kind.upper);
+    }
     if (g.draws)
     {
         std::string line;

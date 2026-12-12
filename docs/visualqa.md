@@ -238,6 +238,27 @@ measured was 19 by 175 pixels of 480 by 270 (1.6% of the frame) with the view st
 and thin ones of 7 by 27 to 39 in the same second, in the pictures round it too. A broad,
 squat or darker patch on that map is judged as before.
 
+Where a scenario says its map has a wall built of blocks a block's size
+(`Context.block_wall`), a lattice the block check finds there is that wall when it
+moves with the picture. The renderer's blocks stand on the frame's own grid, or come
+and go on it, however the view moves; a wall's blocks go with the view, and so does
+what is round them. `frames.lattice_moved` looks for a frame's blocks in the frame
+before, at every shift up to 16 pixels of the 960-wide picture the block check reads:
+where at least 80% of them stood out the same way at one shift, and what is round
+them (one block's side, their own pixels left out) is as alike there as a
+correlation of 0.85, they moved that far, with the picture. A run of lattice frames
+whose blocks moved so, 2 pixels of a frame 1920 wide or more, in at least half of its
+frames is a `note` (`Thresholds.block_wall_moved`, `block_wall_share`). Blocks that
+were not in the frame before (drawn alone or left out in that frame), that stood, or
+that are found a whole block along (`frames.BLOCK_STEP_SLACK`: the grid's own blocks
+coming back where others were) are judged there as anywhere else, and so is a wall
+passed in a turn faster than the reach. With the exception on, the lattices recorded
+on the phone's own driver fail as they do without it: Modern Warfare 3's Dome's 246
+lattice frames had 5 whose blocks were found in the frame before with what was round
+them, all standing or a block along; Call of Duty 4's Bog's none. Single pictures
+have no frame before. The drawn cases are in `tests/visualqa_test.py`.
+
+
 `first-visit` (slow seconds in the first 30 of play) and `pop-in` below its
 limit are said and do not fail: a fresh install compiles and reads what it
 has never seen.
@@ -645,8 +666,11 @@ On 27 November 2026, with the numbers in `Thresholds` and `frames.py`:
 | a post or a pillar passed too close to be in either neighbouring frame (Riot strafed past on the Flip 2 twice, Solar on the Thor) | 3 | 3 passed |
 | Riot on the Thor, whose perforated screen of square holes 16 to 18 px a side the block check took for a lattice | 1 | passed |
 | Solar on the Thor, where a pillar strafed past close by filled a column of regions with its colour and the missing check took it for ground gone | 1 | passed |
+| a zombies map on the Flip 2 whose walls of glass blocks of the renderer's block size the block check counts as lattices, the scenario saying the map has such walls (`block_wall`) | 2 | 2 passed |
 
-16 of 16 faulty recordings caught (the Flip 2's blue band on Solar, `f39fd7b`, added) and 29 of 29 clean ones passed: recall
+16 of 16 faulty recordings caught (the Flip 2's blue band on Solar, `f39fd7b`, added) and 31 of 31 clean ones passed (the
+two runs with walls of glass blocks added on 8 December 2026, when the whole set was measured again for
+`lattice_moved`: the other 45 gave what they gave before): recall
 1.00, precision 1.00, by recording. The set is small, and nothing in it is
 a black world, a washed frame, a frozen picture or missing ground in a
 recording of a real run: those checks are tested on drawn pictures alone

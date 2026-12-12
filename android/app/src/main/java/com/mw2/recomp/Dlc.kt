@@ -456,6 +456,13 @@ object Dlc {
  * Pack are in the dlc folder and its game code is on the device; otherwise
  * the disc's.
  *
+ * A game whose update makes both of its executables another has two
+ * libraries ([LIBRARY_SP] and [LIBRARY]), both built from the disc and the
+ * update's package, and both started in place of the disc's while the
+ * package is in the dlc folder and both are here: one game, one version of
+ * it, as the profile the two executables share is. Without the package the
+ * game is the disc's, which stays a way to play it.
+ *
  * Black Ops III is nothing else ([required]): the disc alone has neither a
  * multiplayer map nor the zombies' (docs/BO3-BRINGUP.md), so both of its
  * titles are the update's, built from the disc and the update's package, and
@@ -464,6 +471,12 @@ object Dlc {
 object TitleUpdate {
     /** The library's name, "" in an app whose game has no such build. */
     const val LIBRARY: String = BuildConfig.LIBRARY_MP_UPDATE
+
+    /** The campaign's library as the update makes it: "" where the update does not change that executable. */
+    const val LIBRARY_SP: String = BuildConfig.LIBRARY_SP_UPDATE
+
+    /** Every library of the update this app has, to be built or found before the update is used. */
+    val libraries: List<String> = listOf(LIBRARY_SP, LIBRARY).filter { it.isNotEmpty() }
 
     /**
      * Exo Zombies is the updated multiplayer in another mode, which the

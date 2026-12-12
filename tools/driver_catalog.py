@@ -40,7 +40,7 @@ SCHEMA = 1
 KINDS = {"turnip", "qualcomm", "panvk"}
 VENDORS = {"adreno", "mali", "xclipse", "powervr"}
 RESULTS = {"good", "broken"}
-GAMES = {"*", "mw3", "mw2", "cod4", "aw", "bo3", "waw", "bo1"}
+GAMES = {"*", "mw3", "mw2", "cod4", "aw", "bo3", "waw", "bo1", "bo2"}
 # What the app takes a URL from (DriverCatalog.kt, allowedUrl): release assets
 # of GitHub repositories, over HTTPS.
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[^?#\s]+$")

@@ -192,6 +192,136 @@ namespace
         }
     }
 
+    // Until `count` threads wait on the object.
+    void UntilWaiting(Dispatcher& d, size_t count)
+    {
+        for (;;)
+        {
+            {
+                std::lock_guard held(DispatcherLock());
+                if (d.waiters.size() >= count) return;
+            }
+            std::this_thread::yield();
+        }
+    }
+
+    bool IsSet(Event& e)
+    {
+        std::lock_guard held(DispatcherLock());
+        return e.signalled;
+    }
+
+    // Where a set lets go (T_SET_LETS_GO, MW2_SET_LETS_GO=1): the threads
+    // that wait at that moment are let go at the set itself, as the
+    // console's kernel does, and a reset that follows before they have run
+    // takes nothing back. (A title hands its graphics device from the main
+    // thread to the render thread with a set, and takes it back with a
+    // reset and a wait for the render thread's answer: where the reset came
+    // first the render thread slept on, and the main thread waited for
+    // ever.) Looking at the event when the thread next runs loses the set
+    // nearly every time here: the reset is the very next thing the setting
+    // thread does.
+    void SetsLetGo()
+    {
+        const uint32_t keptBefore = WakesKept();
+        for (int round = 0; round < 200; round++)
+        {
+            auto e = std::make_shared<Event>();              // a notification event
+            std::atomic<uint32_t> result{ 99 };
+            std::thread waiter([&] { result = WaitOne(*e, Ms(5000)); });
+            UntilWaiting(*e, 1);
+            assert(!e->Set());
+            assert(e->Reset());                              // it was left set, for whoever comes
+            waiter.join();
+            assert(result == 0);
+            assert(WaitOne(*e, kPoll) == X_STATUS_TIMEOUT);  // and the reset holds
+        }
+        assert(WakesKept() > keptBefore);                    // counted: the reset outran the thread
+
+        // An event that resets itself is the first waiting thread's at the
+        // set: it is never left set, so a thread that polls it a moment
+        // later does not take it from the one that waited, and a reset has
+        // nothing to take back.
+        for (int round = 0; round < 200; round++)
+        {
+            auto e = std::make_shared<Event>();
+            e->manualReset = false;
+            std::atomic<uint32_t> result{ 99 };
+            std::thread waiter([&] { result = WaitOne(*e, Ms(5000)); });
+            UntilWaiting(*e, 1);
+            assert(!e->Set());
+            assert(!IsSet(*e));
+            assert(WaitOne(*e, kPoll) == X_STATUS_TIMEOUT);
+            assert(!e->Reset());
+            waiter.join();
+            assert(result == 0);
+        }
+
+        // One set of it lets one thread go, the one that has waited longest;
+        // with nobody waiting it stays set for whoever comes.
+        {
+            auto e = std::make_shared<Event>();
+            e->manualReset = false;
+            std::atomic<uint32_t> first{ 99 }, second{ 99 };
+            std::thread a([&] { first = WaitOne(*e, Ms(300)); });
+            UntilWaiting(*e, 1);
+            std::thread b([&] { second = WaitOne(*e, Ms(300)); });
+            UntilWaiting(*e, 2);
+            e->Set();
+            a.join();
+            b.join();
+            assert(first == 0 && second == X_STATUS_TIMEOUT);
+            assert(!IsSet(*e));
+            e->Set();
+            assert(IsSet(*e));
+            assert(WaitOne(*e, kPoll) == 0);
+            assert(WaitOne(*e, kPoll) == X_STATUS_TIMEOUT);
+        }
+
+        // The event that let the thread go is the wait's answer: the second
+        // of its two, though the first is set before the thread has run.
+        for (int round = 0; round < 200; round++)
+        {
+            auto first = std::make_shared<Event>();
+            auto second = std::make_shared<Event>();
+            std::atomic<uint32_t> result{ 99 };
+            std::thread waiter([&] {
+                Dispatcher* list[] = { first.get(), second.get() };
+                const int64_t timeout = Ms(5000);
+                result = Wait(list, 2, false, &timeout);
+            });
+            UntilWaiting(*second, 1);
+            second->Set();
+            first->Set();
+            waiter.join();
+            assert(result == 1);
+        }
+
+        // A thread waiting for all of two events is let go by neither alone:
+        // the first one's set is left for it to find, and it takes both when
+        // the second is set.
+        {
+            auto a = std::make_shared<Event>();
+            auto b = std::make_shared<Event>();
+            a->manualReset = b->manualReset = false;
+            std::atomic<uint32_t> result{ 99 };
+            std::thread waiter([&] {
+                Dispatcher* list[] = { a.get(), b.get() };
+                const int64_t timeout = Ms(5000);
+                result = Wait(list, 2, true, &timeout);
+            });
+            UntilWaiting(*b, 1);
+            a->Set();
+            assert(IsSet(*a));
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            assert(result == 99 && IsSet(*a));
+            b->Set();
+            waiter.join();
+            assert(result == X_STATUS_SUCCESS);
+            assert(!IsSet(*a) && !IsSet(*b));
+        }
+    }
+
     void Handles()
     {
         auto e = std::make_shared<Event>();
@@ -283,10 +413,14 @@ int main()
     WaitAnyAndAll();
     BlockedWaitIsWoken();
     Pulses();
+    // With the dispatcher as the run has it: this test is run both ways
+    // (CMakeLists.txt). The rest holds either way.
+    if (SetLetsGo()) SetsLetGo();
     Handles();
     GuestHeaders();
     Timers();
-    std::puts("kernel-objects-test ok");
+    std::printf("kernel-objects-test ok (a set %s)\n",
+                SetLetsGo() ? "lets the waiting threads go" : "is looked for by the waiting threads");
     std::fflush(stdout);
     return 0;
 }

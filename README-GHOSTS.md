@@ -40,7 +40,7 @@ Other games: [Modern Warfare 3](https://github.com/yassinsolim/mw3-recomp)
 |AYN Thor (120 Hz)|Snapdragon 8 Gen 2, Adreno 740|**yes**|118 to 119|
 |Retroid Pocket Flip 2 (60 Hz)|Snapdragon 865, Adreno 650|**yes**|60|
 |Any other Snapdragon|Adreno 6xx, 7xx, 8xx|no|none measured|
-|Skyth K56 (60 Hz)|Unisoc T620, Mali-G57 MC1|**yes, slow**|60 at the title, 22 in Ghost Stories, 25 in Extinction; black patches in Ghost Stories|
+|Skyth K56 (60 Hz)|Unisoc T620, Mali-G57 MC1|**yes, slow**|60 at the title, 26 in Ghost Stories, 24 in a Prison Break match with six bots (Automatic); 9 with Best looking|
 |Other Mali, Xclipse, PowerVR|not measured with this game; Mali-G52, G72, G76 and older not supported|no|none measured|
 
 Per mode: [Supported devices and what to expect](#supported-devices-and-what-to-expect).
@@ -129,8 +129,8 @@ and attach that file.
   RAM recommended, and 17.5 GB free for the two images (or a memory card).
   Tested: AYN Thor (Snapdragon 8 Gen 2) and Retroid Pocket Flip 2
   (Snapdragon 865). On the project's own Mali phone (a Skyth K56, Mali-G57
-  MC1) it sets up and builds, but plays at only about 22 to 25 FPS and
-  draws black patches in Ghost Stories (Known limits); Mali-G52, G72, G76
+  MC1) it sets up and builds, but plays at only about 24 to 26 FPS
+  (Known limits); Mali-G52, G72, G76
   and older are not supported.
 - **Languages.** The app follows the phone's language (fourteen languages);
   the game was run in English only.
@@ -149,10 +149,13 @@ of the run. Squads is from 30 November.
 | Extinction: Point of Contact, the drill planted at the first hive | 60.0 over 121 s (57.3) | 117.7 over 120 s (77.3) |
 | Squads: Safeguard on Prison Break | 60.0 over 60 s (59.0) | not measured |
 
-The Skyth K56 (Mali-G57 MC1, 60 Hz), with the same preset and the release
-app, set up and built the game itself: title screen 60 FPS, Ghost Stories
-22.3 over 147 s (17.2), Extinction 25.4 over 174 s (17.3), black patches
-in Ghost Stories. Squads was not run on it.
+The Skyth K56 (Mali-G57 MC1, 60 Hz), with the Automatic preset and the
+release-signed app of the next update, set up from both discs and built the
+game itself (30 min 22 s): title screen 60 FPS, Ghost Stories 26.1 over 181
+s (13.1), a Prison Break match with three bots a side 23.6 over the last 172
+s of it (the match from its start 19.7, 4.4); with Best looking, Ghost
+Stories 9.3 and Prison Break 9.0. No black patches in Ghost Stories. Squads
+and Extinction were not run again on it.
 
 The release gate of v0.1.0, also 1 December: the release-signed app set up
 from the two disc images and built the game on the phone (Thor 6 min 12 s,
@@ -166,7 +169,7 @@ Squads' Safeguard 60.0 over 60 s (59.5).
 
 | | | Seen |
 |---|---|---|
-| Setup from the two disc images | ✅ | Thor and Flip 2: both images in one folder, one tap takes both, the game built on the phone (Thor 6 min 12 s, Flip 2 10 min 37 s), played from the images with nothing copied. The K56 too, in 27 min 33 s |
+| Setup from the two disc images | ✅ | Thor and Flip 2: both images in one folder, one tap takes both, the game built on the phone (Thor 6 min 12 s, Flip 2 10 min 37 s), played from the images with nothing copied. The K56 too, in 30 min 22 s |
 | Campaign: the menus, New Game, Ghost Stories | ✅ | Thor and Flip 2: the loading movie out of the install disc's package, the opening played, a checkpoint written; Resume Game loads it (Thor) |
 | Multiplayer with bots (the game's own, from **BOTS**) | ✅ | Thor and Flip 2: Team Deathmatch on Prison Break, three bots a side, the bots score |
 | Extinction (from **EXTINCTION, SQUADS**) | ✅ | Thor and Flip 2: Point of Contact alone, the drill planted and the hive drilled, the aliens fought to the match's end. The first hive destroyed on the Flip 2 the day before and on PC |
@@ -202,26 +205,26 @@ This is a first release. What is **not** right, or has not been shown:
 - **No title update, no map packs.** The app takes the discs' content only.
 - **Online play was not tried on a phone against another player.**
 - **No performance reports** from this game yet, opt-in or otherwise.
-- **Mali: it runs, but slowly, and the picture is wrong in places.** On the
+- **Mali: it runs, but slowly.** On the
   one Mali phone tested, a Skyth K56 (Unisoc T620, Mali-G57 MC1, 60 Hz,
   Android 14, the phone's own driver, whose self-test passed), the
-  release-signed v0.1.0 app took both discs with one tap and built the game
-  in 27 min 33 s, longer than the app's "3 to 15 minutes" (395 files, eight
-  compilers, 2.7 GB of memory free at the least; the build tools were
-  installed by adb, the app's own download of them was not tried). The
-  Automatic preset drew the scene at 70% of the screen and the game was
-  held to 30 FPS, which the phone did not reach. The title screen ran at
-  60 FPS. Ghost Stories ran at 22.3 FPS over 147 s of play (the slowest two
-  seconds 17.2, the slowest hundredth of frames 9.4; the graphics chip
-  42 ms a frame) and Extinction, Point of Contact, at 25.4 FPS over 174 s
-  (17.3 and 11.4; 37 ms a frame). Every run was held back by the graphics
-  chip, not the processor. **In Ghost Stories large black polygon-shaped
-  patches cover parts of the foliage and the ground** in the frames the
-  game wrote out; the Extinction run showed rock, sky and fire drawn right,
-  with 23 single-frame patches in the fight flagged by the automatic check
-  (the largest 13% of the frame). The cause of neither was found. Squads,
-  multiplayer with bots, the other presets and a longer session were not
-  tried on it.
+  release-signed v0.1.3 app took both discs with one tap and built the game
+  in 30 min 22 s, longer than the app's "3 to 15 minutes" for a recent phone
+  (395 files, eight compilers, 2.9 GB of memory free at the least). The
+  Automatic preset held the game to 30 FPS, which the phone did not reach.
+  The title screen ran at 60 FPS. Ghost Stories ran at 26.1 FPS over 181 s
+  of play (the slowest hundredth of frames 13.1; the graphics chip 38 ms a
+  frame), and a Local Play Team Deathmatch on Prison Break with three bots
+  on each side at 23.6 FPS over the last 172 s of the match (19.7 from its
+  start, 4.4, while shaders compiled under the team and loadout menus). With
+  Best looking Ghost Stories ran at 9.3 FPS and Prison Break at 9.0. Every
+  run was held back by the graphics chip, not the processor. The picture
+  was right: foliage, rocks and ground drawn whole, with no black patch in
+  10 frames of Ghost Stories with either preset (the v0.1.0 run saw large
+  black patches there; their cause was not found). Extinction, measured on
+  v0.1.0 at 25.4 FPS over 174 s
+  (11.4 for the slowest hundredth of frames), was not run again. Squads and
+  a longer session were not tried on it.
 - **Only three devices have run it.** Anything that is not a Snapdragon
   with an Adreno GPU, or the one Mali above, may not start at all.
 - **Windows only (building from source): a second copy's window can stay

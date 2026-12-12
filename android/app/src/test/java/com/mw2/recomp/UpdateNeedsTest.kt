@@ -28,6 +28,7 @@ class UpdateNeedsTest {
 
     private fun message(title: Long, version: Int) = UpdateNeeds.message(title, "Title Update", version)
 
+
     // ---- Black Ops III: title update 5 --------------------------------------------
 
     @Test

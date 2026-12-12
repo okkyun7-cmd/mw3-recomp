@@ -1,0 +1,17 @@
+Call of Duty: Black Ops III for Android v0.1.6
+
+Nothing is rebuilt: update the app and play. Your game code, saves and settings are kept.
+
+New
+- Shadows of Evil's graphics pipelines are built while the level loads, on Adreno phones and small Malis.
+- A level you have loaded before: its textures go up during the loading screen, so its first view no longer stutters (measured in Call of Duty 4 on a Retroid Flip 2: 190 ms to 43 ms).
+- Adreno: the picture reaches the screen in one pass, a lighter load on the graphics chip (Call of Duty 4 on a Retroid Flip 2 at 60 FPS: 44% busy, was 50%).
+
+Known issues
+- Full speed only on the AYN Thor (111 to 118 FPS) and Retroid Flip 2; a Mali-G57 runs 11 to 16 FPS.
+- The zombies were played only to round 1 or 2, by a script; the Shadows of Evil gain was not measured.
+- Retroid Flip 2: a test build of this update hit 2 graphics-chip faults in 22 plays (once the picture was lost in Shadows of Evil). As a precaution this release draws as v0.1.5 did (none in 14 plays); the cause is not yet found.
+- Not yet tried: Adreno 8xx, Adreno 615 to 619, Android 10 with an Adreno 6xx.
+- No network at the start: Xbox LIVE needs a restart once it is back.
+
+Official downloads are only on GitHub Releases. Never share the game code you build: it contains the game. Unofficial fan project, not affiliated with Activision, Treyarch or Microsoft.

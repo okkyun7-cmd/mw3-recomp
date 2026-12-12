@@ -17,6 +17,7 @@ void vk::pipeline::Shutdown() {}
 void vk::pipeline::SaveCache() {}
 bool vk::pipeline::OneCreation() { return true; }
 bool vk::pipeline::ParallelBuild() { return false; }
+bool vk::pipeline::Turnip() { return false; }
 bool vk::pipeline::Ready() { return false; }
 const char* vk::pipeline::DeviceName() { return "none"; }
 std::string vk::pipeline::DriverName() { return {}; }
@@ -139,6 +140,8 @@ namespace
         // A Mali builds a first visit's pipelines side by side, with the
         // look-ahead (parallel_pipelines.h).
         bool parallelBuild = false;
+        // The driver is Mesa's Turnip (VK_DRIVER_ID_MESA_TURNIP).
+        bool turnip = false;
         // A creation can be asked of a cache without being compiled
         // (pipelineCreationCacheControl): what lets the cache be several.
         bool cacheControl = false;
@@ -814,6 +817,7 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family, uint32_t 
     // building whole pipelines. MW2_FORCE_PIPELINE_LIBRARIES=1 asks for them
     // anyway, to try a newer build.
     const bool turnip = driver.driverID == VK_DRIVER_ID_MESA_TURNIP;
+    g.turnip = turnip;
     g.pipelineLibraries =
         !g.legacyMode &&
         (!turnip || env::Flag("MW2_FORCE_PIPELINE_LIBRARIES")) &&
@@ -1983,6 +1987,7 @@ void*    vk::pipeline::Layout() { return g.layout; }
 void     vk::pipeline::SaveCache() { ::SaveCache(); }
 bool     vk::pipeline::OneCreation() { return g.oneCreation; }
 bool     vk::pipeline::ParallelBuild() { return g.parallelBuild; }
+bool     vk::pipeline::Turnip() { return g.turnip; }
 
 int vk::pipeline::CreateGraphicsPipeline(const void* createInfo, void* pipeline, int* fromCache)
 {

@@ -839,13 +839,12 @@ namespace vk::renderer::detail
         g.legacyRenderPasses.clear();
     }
 
-    void BeginRendering(Target& colour, const Target& depth, uint32_t width,
-                        uint32_t height)
+    void BeginRendering(Target& colour, const Target* depth, uint32_t width, uint32_t height)
     {
         if (g.currentColour || g.currentDepth) PassTimesEndedBy("instances opened on other targets than the one open");
         EndPass();
         PassTimesOpen(colour, uint32_t(colour.samples));
-        const VkImageView colourView = colour.view, depthView = depth.view;
+        const VkImageView colourView = colour.view, depthView = depth ? depth->view : VK_NULL_HANDLE;
         if (!colourView && !depthView) return;
 
         // Both are drawn at the pass's scale: their keys carry it.
@@ -886,8 +885,8 @@ namespace vk::renderer::detail
         if (legacy)
         {
             const VkFormat cFmt = colourView ? colour.format : VK_FORMAT_UNDEFINED;
-            const VkFormat dFmt = depthView ? depth.format : VK_FORMAT_UNDEFINED;
-            VkSampleCountFlagBits samples = (cFmt != VK_FORMAT_UNDEFINED) ? colour.samples : depth.samples;
+            const VkFormat dFmt = depthView ? depth->format : VK_FORMAT_UNDEFINED;
+            VkSampleCountFlagBits samples = colourView ? colour.samples : depth->samples;
             if (samples == 0) samples = VK_SAMPLE_COUNT_1_BIT;
             legacyPass = GetRenderPass(cFmt, dFmt, samples);
             legacyFb = GetFramebuffer(legacyPass, colourView, depthView, area.width, area.height);
@@ -910,7 +909,7 @@ namespace vk::renderer::detail
         if (g.guestCounting) ReleaseGate();
         OpenGuestQuery();
         g.currentColour = colour.view;
-        g.currentDepth = depth.view;
+        g.currentDepth = depthView;
         g.currentSamples = uint32_t(colour.samples);
         g.currentWidth = width;
         g.currentHeight = height;
@@ -956,8 +955,8 @@ namespace vk::renderer::detail
             info.layerCount = 1;
             info.colorAttachmentCount = 1;
             info.pColorAttachments = &colourAttachment;
-            info.pDepthAttachment = &depthAttachment;
-            info.pStencilAttachment = &depthAttachment;
+            info.pDepthAttachment = depth ? &depthAttachment : nullptr;
+            info.pStencilAttachment = depth ? &depthAttachment : nullptr;
             dispatch.beginRendering(command, &info);
         }
         RecorderInPass() = true;

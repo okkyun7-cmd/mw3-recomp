@@ -34,7 +34,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
+#include "diagnostics.h"
 #include "env.h"
 
 namespace frame_rate
@@ -145,6 +147,25 @@ namespace frame_rate
 
     enum Pacing { kByConsole, kByDisplay, kByLimiter };
 
+    // MW2_PACING=console|display|limiter (a diagnostics switch): what paces
+    // the title whatever the limit and the display say, to tell the three
+    // apart in one scene on one build. The limit's own arithmetic is left
+    // alone (ConsoleBlanks, BlanksAFrame): `limiter` at 60 on a 60 Hz mode is
+    // the runtime's limiter held to 16.67 ms beside the window's blank, and
+    // `console` at 90 retires the frames at the guest's 60 a second. -1 when
+    // unset or not one of the three.
+    inline int ForcedPacing()
+    {
+        static const int forced = [] {
+            const char* asked = diag::Text("MW2_PACING");
+            if (!asked) return -1;
+            return !std::strcmp(asked, "console") ? int(kByConsole)
+                 : !std::strcmp(asked, "display") ? int(kByDisplay)
+                 : !std::strcmp(asked, "limiter") ? int(kByLimiter) : -1;
+        }();
+        return forced;
+    }
+
     // A mode that calls itself 120 may be 119.88 or 118.4: 3% takes them all
     // and leaves 90 against 120 or 144 well apart. The mode's rate decides,
     // not the measured period, which moves a little as it is measured and
@@ -164,6 +185,7 @@ namespace frame_rate
     // which would show every frame the title can make.
     inline Pacing Mode()
     {
+        if (const int forced = ForcedPacing(); forced >= 0) return Pacing(forced);
         const double hz = DisplayHz();
         const uint32_t limit = Limit();
 #if defined(AW_TITLE)

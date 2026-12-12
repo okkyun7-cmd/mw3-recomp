@@ -41,6 +41,12 @@ namespace gpu
         PA_SC_SCREEN_SCISSOR_BR = 0x200F,
         PA_SC_WINDOW_SCISSOR_TL = 0x2081,
         PA_SC_WINDOW_SCISSOR_BR = 0x2082,
+        // What a vertex's index goes through on its way to the vertex program:
+        // the offset is added to it (24 bits, signed), and the sum is held
+        // between the two bounds.
+        VGT_MAX_VTX_INDX        = 0x2100,
+        VGT_MIN_VTX_INDX        = 0x2101,
+        VGT_INDX_OFFSET         = 0x2102,
         RB_COLOR_MASK           = 0x2104,
         PA_CL_VPORT_XSCALE      = 0x210F,   // then YSCALE, ZSCALE and the offsets
         SQ_PROGRAM_CNTL         = 0x2180,
@@ -413,4 +419,11 @@ namespace gpu
             writes = 0;
         }
     };
+
+    // What is added to a vertex's index before the vertex program has it
+    // (VGT_INDX_OFFSET): D3D's BaseVertexIndex, 24 bits and signed.
+    inline int32_t IndexOffset(const RegisterFile& r)
+    {
+        return int32_t(r.values[VGT_INDX_OFFSET] << 8) >> 8;
+    }
 }

@@ -270,6 +270,119 @@ float except where all three corners agree (packed colours).
   shadow casters were a new pipeline each time the shader before them
   changed (`WritesNoColour`; `MW2_DEPTH_ONLY_PIPELINES=0` is the old way).
 
+### The vertex index offset
+
+The chip adds `VGT_INDX_OFFSET` (`0x2102`, 24 bits, signed) to every index of
+a draw before the vertex program has it in `r0.x`, an index read from the
+index buffer or one the chip counts itself: it is how D3D passes
+`BaseVertexIndex` and, for a draw without indices, `StartVertex`. The renderer
+left it out until December 2026; a title that draws many meshes out of one
+vertex buffer, each by indices counted from its own first vertex, was then
+drawn from the buffer's first vertices: slabs and spikes where a level's
+walls and people are. The rules are `vertex_window.h`'s
+(`tests/vertex_window_test.cpp`):
+
+- **The indices stay the title's.** The offset goes into what the draw's
+  entries of the draw table count from (`TableBase`), so the vertex stage's
+  sum is the index and the offset, and draws under different offsets are
+  still one hardware draw. A draw without indices counts from the offset.
+- **The copy is of the vertices the draw reaches**: its least and greatest
+  index and the offset (`Reach`, then `Read` as before). A restart index is
+  told before the offset and is not one of them. A rectangle list's corners,
+  and the corners the clear idiom reads beforehand, are read from the draw's
+  first vertex. A draw whose sum leaves the chip's 24 bits is not made
+  (`Skip`, counted by its reason).
+- **Where the copy stands.** A vertex program is handed the place the
+  buffer's first vertex would have, not the copy's, and under an offset
+  nearly every window is far into its buffer. A copy nearer its share's
+  start than that names a place before the share, a number that wrapped,
+  and its vertices are read right only where the driver's address wraps
+  back (an RTX 5080's did). So such a draw's copy is made no nearer the
+  start than its window is into the buffer (`LeastPlace`,
+  `AllocateBeyond`); what lies between is stepped over, not written. A draw
+  without an offset is placed as it always was, and may still stand so: the
+  shipped titles measured had none (Modern Warfare 3 in 110 s of Hunter
+  Killer, Advanced Warfare in 170 s of Seoul, by the end-of-run count), a
+  title brought up since had 4 in 130 s of its first level. What can go
+  wrong there: the dword the program names is 2^30 past the right one, and
+  a driver that forms the byte address in 64 bits, not 32, reads 4 GB past
+  the arena: nothing or the buffer's last dword with robust buffer access
+  (that draw's mesh missing or pulled to a point for the frame), anything
+  without it. Which phone drivers do is not known; only an RTX 5080's has
+  been seen to wrap. The end of a run counts both ("copies of a vertex
+  window"), and a diagnostic build says the first such copy as it is made
+  ("a copy of a vertex window stands ..."), so a phone's log has it
+  whether or not the run reaches its report.
+- **The bounds.** The chip then holds the index between `VGT_MIN_VTX_INDX`
+  and `VGT_MAX_VTX_INDX`. The renderer does not: the copy is sized by the
+  vertices the indices name, never by the bounds, so a draw that reaches
+  past them still reads inside its copy, and fetches the vertex its index
+  names where the chip would fetch the one at the bound. Such draws are
+  counted at the end of a run ("draws reached a vertex outside the bounds"),
+  not clamped: a clamp would be a change in every translated vertex program.
+  Xenia's Vulkan back end adds the offset to every draw's index the same way
+  and holds it between nothing either (`spirv_shader_translator.cc`, read
+  for the fact).
+
+The end of a run says how many draws were under an offset and what they
+were, a line a kind (`census.cpp`: primitive, shaders, how much each drew,
+the offsets).
+
+**What it changes in the titles that shipped before it** (Windows, RTX 5080;
+the other six get their census when this is merged into `android`):
+
+- **Modern Warfare 3: one draw, D3D's own.** Hunter Killer in play: 51,316
+  of 4,571,865 draws in 110 s are under an offset, 38 of 5,136 in a recorded
+  stream of six frames, and all are one kind: a point list of one vertex,
+  no indices, offset 16, bounds 14 to 15, vertex shader `798D0AC0CE591FE9`.
+  D3D issues it itself (`sub_820996D0` writes the three registers, the
+  shader out of the executable's `.rdata` and the draw); the shader fetches
+  no vertex data and makes its position `sqrt(-|index|)`: not a number for
+  every index but nought, a draw made to rasterise nothing. With the offset
+  left out its index was 0 and the position (-0, -0, -0, -0), a point with
+  w = 0; with it the index is 16 (15 on the chip) and the position not a
+  number, as on the console. **This is the one draw of a shipped title
+  whose input the change alters.** Both builds sign the six replayed frames
+  the same. Not seen on an Adreno or a Mali: a merge into `android` looks at
+  Modern Warfare 3 in play on both (a position that is not a number is what
+  `MW2_FINITE_POSITION` is for on a Mali).
+- **Advanced Warfare: that draw, and the image pool's block copy in
+  pieces.** `devmap seoul`, 170 s: 23,827 of 2,200,513 draws are under an
+  offset: 23,102 of D3D's point (the same shader bytes are in its image),
+  and 725 point lists of 64 vertices at offsets 64 to 16,320, vertex shader
+  `6C3859E1441E0F8D`: a memory-export draw that fetches 64 bytes a vertex
+  and exports them, the image pool's block copy. A move of more than 64
+  vertices is issued in pieces, each later piece's `StartVertex` in the
+  register. `image_move.cpp` makes these copies on the CPU and does not read
+  the register, and the renderer drops a program's exports, so the pieces
+  copy nothing in Vulkan with the offset or without; what changes is the
+  window copied for a later piece (its own 64 vertices, not the block's
+  first) and the index its position, a kill, is worked out from. A stream
+  of 120 frames from the level's start (109,499 draws) holds 146 of D3D's
+  point and none of the pieces: both builds sign all 120 frames the same.
+  The pieces come when the pool moves a large block and were in no
+  recording: that they change no pixel is read from the two programs, not
+  seen, and a merge into `android` wants a replay that holds some.
+  Advanced Warfare's Switch port (aw-nx) shares this renderer and gets the
+  change only when `android` is merged there.
+
+**Which titles it is applied to** (`T_INDEX_OFFSET` in `runtime/title.h`,
+`MW2_INDEX_OFFSET=1|0` for a run; the log says which at the renderer's start:
+"renderer: a draw's vertex index offset is ..."): the titles brought up
+with it. The titles that shipped before it keep the published build's draw
+path (android 8b9942e3, which never read the register): a draw under an
+offset is drawn from its buffer's first vertices, as each of them was
+brought up, released and judged. With the offset on for every title
+(next-update 5ea60979), the Retroid Pocket Flip 2 (Adreno 650, Turnip
+27.0.0-R2) took a GPU hang in Black Ops III's Shadows of Evil, which lost
+the device, and a GPU page fault in its multiplayer (the kernel's `kgsl`
+lines), the published build neither in as many runs. On the Flip the
+titles' draws under an offset are all without indices: Black Ops III's at
+offsets 16 to 65,534 (173,723 in a match), Modern Warfare 2's campaign's up
+to 131,068, Advanced Warfare's 16 to 16,320, the rest D3D's point at 16
+alone; Call of Duty 4 and World at War have none. A shipped title gets it
+only once it has been measured with it on the phones.
+
 ## The frame arena
 
 Everything a draw reads that is not a texture is copied into one host-visible

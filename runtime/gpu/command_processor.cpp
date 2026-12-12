@@ -216,6 +216,8 @@ namespace
         uint32_t unknownOpcodes = 0;
         diag::Stat packets, typeCount[4], opcodeCount[128], padding;
         diag::Stat buffers, buffersLostStep, implausibleBuffers, batchesAbandoned;
+        // The longest indirect buffer run and the longest refused, in dwords.
+        uint32_t longestBuffer = 0, longestRefused = 0;
         diag::Stat shaderLoadsRefused, predicatedRun, predicatedSkipped, registerWritesOutOfRange;
         // WAIT_REG_MEM: seen, found not yet satisfied, time spent waiting, given up on.
         diag::Stat regMemWaits, regMemStalls, regMemWaitMicros, regMemTimeouts;
@@ -565,6 +567,9 @@ namespace
             LOGK("      indices from %08X, %u of them, %u-bit (%u bytes)",
                  dmaBase, count, draw.Index32() ? 32 : 16, count * (draw.Index32() ? 4 : 2));
         }
+        LOGK("      vertex index offset %d, held between %08X and %08X",
+             gpu::IndexOffset(g.registers), g.registers[gpu::VGT_MIN_VTX_INDX],
+             g.registers[gpu::VGT_MAX_VTX_INDX]);
     }
 
     void ExecuteDraw(Source& s, uint32_t count)
@@ -586,7 +591,7 @@ namespace
 
         const uint32_t primitive = draw.PrimitiveType();
         const gpu::EdramMode mode = gpu::EdramMode(g.registers[gpu::RB_MODECONTROL] & 0x7);
-        CensusDraw(g.registers, primitive, draw.IndexCount(), indexed, mode);
+        CensusDraw(g.registers, primitive, draw.IndexCount(), indexed, mode, g.shaderHash[0], g.shaderHash[1]);
         if (imagepool::CopiesWaiting())
             imagepool::AtDraw(g.registers[gpu::kConstantBaseAlu], g.shaderHash[0]);
         if (DumpingTextures()) DumpBoundTextures(g.registers);
@@ -631,19 +636,39 @@ namespace
         TraceDraw(draw, indexed, dmaBase, dmaSize);
     }
 
+    // Where an indirect buffer is, or nought for a pair of dwords that is not
+    // one the title issued. A pair that only reads like an address and a
+    // length almost never passes, and running one sends the parse into
+    // unrelated memory: every buffer D3D issues is 32-byte aligned and lies
+    // in one window of the title's memory from its first dword to its last.
+    //
+    // Its length says nothing. The packet's field is 20 bits (what the call
+    // sites keep of it), and a buffer is as long as the title's D3D made it:
+    // 8,176 dwords at most in a run of Modern Warfare 3 and 7,943 in one of
+    // Advanced Warfare, under the 16,384 that was the bound here, and 37,759
+    // and 65,013 in two titles on older XDKs, where each buffer refused was
+    // a frame's world not drawn or an occlusion query never answered. The
+    // end of a run says the longest run and the longest refused.
+    uint32_t BufferAt(uint32_t physicalAddress, uint32_t sizeDwords)
+    {
+        if ((physicalAddress & 0x1F) || !sizeDwords) return 0;
+        const uint32_t va = kernel::FromPhysical(physicalAddress);
+        if (!va) return 0;
+        const uint32_t reach = (sizeDwords - 1) * 4;
+        return kernel::FromPhysical(physicalAddress + reach) == va + reach ? va : 0;
+    }
+
     void ExecuteIndirect(uint32_t physicalAddress, uint32_t sizeDwords, int depth)
     {
         if (depth > 4 || !sizeDwords) return;
-        // Every buffer the title issues is 32-byte aligned and a few thousand dwords
-        // long. A pair of dwords that only reads like an address and a length almost
-        // never satisfies both, and running one sends the parse into unrelated memory.
-        if ((physicalAddress & 0x1F) || sizeDwords > (16u << 10))
+        const uint32_t va = BufferAt(physicalAddress, sizeDwords);
+        if (!va)
         {
             g.implausibleBuffers++;
+            g.longestRefused = std::max(g.longestRefused, sizeDwords);
             return;
         }
-        const uint32_t va = kernel::FromPhysical(physicalAddress);
-        if (!va) return;
+        g.longestBuffer = std::max(g.longestBuffer, sizeDwords);
 
         Source ib{ va, 0, 0, sizeDwords };
         Execute(ib, depth + 1);
@@ -1315,8 +1340,8 @@ namespace
             const uint32_t address = s.Next();
             const uint32_t size    = s.Next() & 0xFFFFF;
             // The buffers ExecuteIndirect runs.
-            if (depth > 4 || !size || (address & 0x1F) || size > (16u << 10)) break;
-            const uint32_t va = kernel::FromPhysical(address);
+            if (depth > 4 || !size) break;
+            const uint32_t va = BufferAt(address, size);
             if (!va) break;
             Source buffer{ va, 0, 0, size };
             ReadAhead(buffer, depth + 1);
@@ -1714,6 +1739,8 @@ void gpu::detail::ReportCommandProcessor()
          (unsigned long long)g.buffers.load(), (unsigned long long)g.implausibleBuffers.load(),
          (unsigned long long)g.batchesAbandoned.load(), (unsigned long long)g.padding.load(),
          (unsigned long long)g.unknownOpcodes);
+    LOGI("gpu: the longest indirect buffer run was %u dwords, the longest refused %u", g.longestBuffer,
+         g.longestRefused);
     LOGI("gpu: %zu distinct shaders loaded, %llu loads refused as inconsistent",
          g.shadersSeen.size(), (unsigned long long)g.shaderLoadsRefused.load());
     LOGI("gpu: predicated packets: %llu run, %llu skipped", (unsigned long long)g.predicatedRun.load(),

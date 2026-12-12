@@ -88,9 +88,16 @@ Parsing rules:
   swallow the next dword and shift every later packet.
 - **A packet that runs past its buffer ends that buffer**, as in Xenia's
   `ExecutePacket`. A `0xFFFFFFFF` header claims 16384 dwords and ends up here.
-- **`INDIRECT_BUFFER` is followed only if it is 32-byte aligned and at most 16k
-  dwords**, and at most four levels deep. A misread pointer would otherwise walk
-  stale arena memory, which is full of real command buffers.
+- **`INDIRECT_BUFFER` is followed only if it is 32-byte aligned and lies in the
+  title's memory from its first dword to its last** (`BufferAt`:
+  `kernel::FromPhysical` answers for both ends, in the same window), and at
+  most four levels deep. A misread pointer would otherwise walk stale arena
+  memory, which is full of real command buffers. Its length is not a test: the
+  packet's field is 20 bits, and a buffer is as long as the title's D3D made
+  it: 8,176 dwords at most in a run of Modern Warfare 3 and 7,943 in one of
+  Advanced Warfare, under the 16,384 that was the bound here, and 37,759 and
+  65,013 in two titles on older XDKs, whose level frames that bound refused.
+  The end of a run says the longest buffer run and the longest refused.
 - **One ring batch is bounded** to 8M dwords of work, so the consumer always
   returns to the ring.
 - Whatever part of a type-3 packet its handler did not read is skipped.
@@ -118,7 +125,10 @@ The runtime ignores other known opcodes. It skips unknown ones and logs them.
 **Shaders and draws.** A draw uses the shaders the last `IM_LOAD`s set,
 identified by an FNV-1a hash of the microcode. Its initiator goes to
 `VGT_DRAW_INITIATOR`, and source select 0 means indexed with a physical DMA
-base. If `RB_MODECONTROL & 7` is 6 (`Copy`) the draw is a resolve; otherwise
+base. `VGT_INDX_OFFSET` (`0x2102`) is added to every index, read or counted,
+before the vertex program has it: D3D's `BaseVertexIndex` and `StartVertex`
+([rendering.md](rendering.md#the-vertex-index-offset)). If
+`RB_MODECONTROL & 7` is 6 (`Copy`) the draw is a resolve; otherwise
 it is a draw. While the image pool has block copies pending, each draw's `c0.x`
 is checked against them. Those copies are memory-export draws, and the runtime
 makes each one on the CPU at its draw (`runtime/image_move.cpp`).

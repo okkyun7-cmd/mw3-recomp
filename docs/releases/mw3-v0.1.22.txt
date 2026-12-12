@@ -1,0 +1,18 @@
+Modern Warfare 3 for Android v0.1.22
+
+Nothing is rebuilt: update the app and play. Your game code, saves and settings are kept.
+
+New
+- First visits stutter less: Black Tuesday's graphics pipelines are built while the level loads (AYN Thor: 1% low from 78-86 to 103-104 FPS). Adreno phones now use Dome's list too.
+- A level you have loaded before: its textures go up during the loading screen, so its first view no longer stutters (measured in Call of Duty 4 on a Retroid Flip 2: 190 ms to 43 ms).
+- Adreno: the picture reaches the screen in one pass, a lighter load on the graphics chip (Call of Duty 4 on a Retroid Flip 2 at 60 FPS: 44% busy, was 50%).
+
+Known issues
+- Not yet tried: Adreno 8xx, Adreno 615 to 619, Android 10 with an Adreno 6xx.
+- The Mali fixes were tried on one Mali-G57 phone, none on a MediaTek.
+- No network at the start: Xbox LIVE needs a restart once it is back.
+- Snapdragon 8 Gen 2: a garbled picture was reported; not reproduced.
+- Map packs are experimental; on Parish, buildings can be missing just after a respawn.
+- Internet multiplayer needs a relay server; see the README.
+
+Official downloads are only on GitHub Releases. Never share the game code you build: it contains the game. Unofficial fan project, not affiliated with Activision or Microsoft.

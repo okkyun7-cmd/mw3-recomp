@@ -3,6 +3,7 @@
 #include "renderer_state.h"
 #include "bind_state.h"
 #include "miss_budget.h"
+#include "vertex_window.h"
 #include "../../diagnostics.h"
 #include "texture_cache.h"
 #include "../texture.h"
@@ -607,11 +608,15 @@ namespace vk::renderer::detail
              double(std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 5])), r[gpu::PA_CL_CLIP_CNTL],
              scissor.offset.x, scissor.offset.y, scissor.extent.width, scissor.extent.height, call.indexCount, stride,
              va);
+        // From the draw's first vertex, which the chip counts from the vertex
+        // index offset and holds between its bounds (vertex_window.h).
+        const uint32_t first = vertex_window::Index(
+            0, DrawIndexOffset(r), r[gpu::VGT_MIN_VTX_INDX], r[gpu::VGT_MAX_VTX_INDX]);
         for (uint32_t corner = 0; va && !call.indexed && stride && stride <= 16 && corner < std::min(call.indexCount, 12u);
              corner++)
         {
             uint32_t words[16]{};
-            std::memcpy(words, guest::Base() + va + corner * stride * 4, stride * 4);
+            std::memcpy(words, guest::Base() + va + uint64_t(first + corner) * stride * 4, stride * 4);
             char line[400];
             int n = std::snprintf(line, sizeof line, "clear:   v%u", corner);
             for (uint32_t w = 0; w < stride; w++)
@@ -659,6 +664,21 @@ namespace vk::renderer::detail
         const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
         return !pixel.kills && !pixel.writesDepth && !pixel.writesMemory && !control.AlphaToMask() &&
                AlphaFunction(r, mode) == 7;
+    }
+
+    bool ColourOnlyFrameDraw(const gpu::RegisterFile& r, uint32_t pitch, uint32_t samples,
+                             const shader::Translation& pixel)
+    {
+#if !defined(COD4_TITLE) || defined(COD4_TITLE_MP)
+        return false;
+#endif
+        if (pitch != g.maliFramePitch || samples || pixel.writesDepth) return false;
+        const gpu::DepthControl depth{ r[gpu::RB_DEPTHCONTROL] };
+        // The format also determines the units of depth bias, even with
+        // depth testing off: don't remove it from a draw that asks for bias.
+        const gpu::ModeCntl mode{ r[gpu::PA_SU_SC_MODE_CNTL] };
+        return !depth.ZEnable() && !depth.ZWrite() && !depth.StencilEnable() &&
+               !mode.PolyOffsetFront() && !mode.PolyOffsetBack() && !mode.PolyOffsetPara();
     }
 
     // Why the shaders an object was drawn with, `beforeVertex` and
@@ -1090,8 +1110,13 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         const uint32_t stride = slot < 32 ? vertex->translation.vertexFetchStride[slot] : 0;
         const uint32_t* fetch = &r.values[gpu::kConstantBaseFetch + (slot & 31) * 2];
         const uint32_t va = stride >= 3 && (fetch[0] & 3) == 3 ? kernel::FromPhysical(fetch[0] & ~3u) : 0;
+        // Its three corners, from the draw's first vertex: the buffer's, but
+        // under a vertex index offset the chip clamps to its bounds
+        // (vertex_window.h).
+        const uint32_t first = vertex_window::Index(
+            0, DrawIndexOffset(r), r[gpu::VGT_MIN_VTX_INDX], r[gpu::VGT_MAX_VTX_INDX]);
         if (va && call.indexCount == 3 && !call.indexed && depthInfo.Format() == 0 &&
-            ((fetch[1] >> 2) & 0xFFFFFF) >= 3 * stride &&
+            ((fetch[1] >> 2) & 0xFFFFFF) >= uint64_t(first + 3) * stride &&
             depthState.StencilEnable() && depthState.StencilFunc() == 7 &&
             depthState.StencilZPass() == 2 && stencil.WriteMask() == 0xFF)
         {
@@ -1099,7 +1124,7 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             for (uint32_t corner = 0; corner < 3; corner++)
             {
                 uint32_t words[3];
-                std::memcpy(words, guest::Base() + va + corner * stride * 4, sizeof words);
+                std::memcpy(words, guest::Base() + va + uint64_t(first + corner) * stride * 4, sizeof words);
                 const float x = std::bit_cast<float>(__builtin_bswap32(words[0]));
                 const float y = std::bit_cast<float>(__builtin_bswap32(words[1]));
                 z = std::bit_cast<float>(__builtin_bswap32(words[2]));
@@ -1255,6 +1280,18 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     Target* colourTarget = EnsureTarget(colourKey, width, colourHeight, colour.Format());
     Target* depthTarget = EnsureTarget(depthKey, width, depthHeight, depthInfo.Format());
     if (!colourTarget || !depthTarget) return;
+    const bool colourOnly = ColourOnlyFrameDraw(r, surface.Pitch(), surface.MsaaSamples(), pixel->translation);
+    // CoD4 brackets the frame with point draws that leave no pixels or
+    // memory writes. Don't open a pass just for those; keep any points the
+    // guest is counting in an occlusion query.
+    if (colourOnly && edramMode == gpu::EdramMode::ColorDepth && !g.guestCounting &&
+        topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST && !r[gpu::RB_COLOR_MASK] &&
+        !vertex->translation.writesMemory && !pixel->translation.writesMemory)
+    {
+        PassTimesCount("inert frame-target points left undrawn");
+        return;
+    }
+
     // A draw that writes no colour, in an instance over its own depth
     // surface and a colour surface of the same shape, is drawn there, not
     // in one of its own: the title names another colour surface for the
@@ -1294,7 +1331,8 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
                          depthTarget->stretches;
     colourTarget->drawnWidth = depthTarget->drawnWidth = ofScene ? g.scene.drawnWidth : 0;
     colourTarget->drawnHeight = depthTarget->drawnHeight = ofScene ? g.scene.drawnHeight : 0;
-    if (colourTarget->view != g.currentColour || depthTarget->view != g.currentDepth)
+    const VkImageView passDepth = colourOnly ? VK_NULL_HANDLE : depthTarget->view;
+    if (colourTarget->view != g.currentColour || passDepth != g.currentDepth)
     {
         gpu::detail::SetCurrentDrawStage("Draw_BeginRendering");
         if (diag::kOn && TracePasses() && DiagnoseHere() && g.passFrames <= TracePasses())
@@ -1309,9 +1347,9 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
                  depthInfo.BaseTile(), unsigned(depthTarget->samples),
                  (unsigned long long)depthTarget->draws,
                  depthTarget->depthClearedIn == g.frames ? "this frame" : "not this frame");
-        depthTarget->depthEmpty = false;
+        if (!colourOnly) depthTarget->depthEmpty = false;
         g.currentColourKey = passColourKey;
-        BeginRendering(*colourTarget, *depthTarget, passWidth, passHeight);
+        BeginRendering(*colourTarget, colourOnly ? nullptr : depthTarget, passWidth, passHeight);
     }
     else if (g.passUnsure) ResumeRendering();
 
@@ -1320,19 +1358,36 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             std::chrono::steady_clock::now() - setupFrom).count());
 
     // Before the constants, because the highest index in the run is what says how
-    // much of the vertex buffer the fetch constants have to bring across.
+    // much of the vertex buffer the fetch constants have to bring across. The
+    // chip adds an offset to every index, read or counted, before the vertex
+    // program has it (vertex_window.h): the vertices are the indices and that.
     DrawPlace place;
+    const int32_t indexOffset = DrawIndexOffset(r);
+    const uint32_t least = r[gpu::VGT_MIN_VTX_INDX], most = r[gpu::VGT_MAX_VTX_INDX];
     uint32_t lowestVertex = 0;
     uint32_t highestVertex = call.indexCount ? call.indexCount - 1 : 0;
+    bool nonlinear = false;
     if (call.indexed)
     {
         if (!call.indexAddress || !call.indexCount) { Skip("indexed draw with no indices"); return; }
         Stopwatch indices(g.indexNanoseconds);
-        place = WriteIndices(call.indexAddress, call.indexCount, call.index32,
+        place = WriteIndices(r, call.indexAddress, call.indexCount, call.index32,
                              lowestVertex, highestVertex);
+        nonlinear = place.nonlinear;
         if (place.refused == kArenaFull) { full = true; return; }
         if (place.refused) { Skip(place.refused); return; }
     }
+    else if (!vertex_window::Reach(lowestVertex, highestVertex, indexOffset, least, most))
+        // The offset clamps or wraps the vertices the chip counts: they do not
+        // map consecutively, so a draw without indices is given an index
+        // buffer of the mapped vertices below (WriteCountedIndices).
+        nonlinear = true;
+    // The chip holds a vertex's index between two bounds the title sets and
+    // wraps it through 24 bits, which is done here (vertex_window::Index):
+    // counted where the offset is applied, so that a run says whether any draw
+    // of its title depends on it.
+    if constexpr (diag::kOn)
+        if (g.indexOffset && nonlinear) g.drawsPastIndexBounds++;
 
     // Three vertices a rectangle, and the fourth corner is written into the arena
     // beside them: without it a clear covers the triangle it names and the rest of
@@ -1353,13 +1408,35 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     const auto stateFrom = Timing() ? std::chrono::steady_clock::now()
                                     : std::chrono::steady_clock::time_point{};
 
-    // A rectangle list's indices are made here, and a draw without indices
-    // counts its vertices from its own first entry of the draw table.
+    // A rectangle list's indices are made here, over a copy of its vertices
+    // that is its own and counts from nought. A draw without indices whose
+    // vertices map consecutively counts them from its own first entry of the
+    // draw table; one the offset clamps or wraps through 24 bits is given an
+    // index buffer of the mapped vertices instead (WriteCountedIndices).
     if (!call.indexed)
     {
-        place = rectangles ? WriteRectangleIndices(rectangles) : PlaceInTable(highestVertex, 0);
+        place = rectangles ? WriteRectangleIndices(rectangles)
+                : nonlinear ? WriteCountedIndices(r, call.indexCount, lowestVertex, highestVertex)
+                            : PlaceInTable(highestVertex - lowestVertex, lowestVertex);
         if (place.refused == kArenaFull) { full = true; return; }
         if (place.refused) { Skip(place.refused); return; }
+    }
+
+    // Where the offset makes a draw's vertex mapping not a single sum -- it
+    // clamps to the chip's bounds or wraps through its 24 bits -- the draw is
+    // mapped per index (WriteIndices/WriteCountedIndices) and counted here, so
+    // a run says which of its draws depend on the offset. MW2_TRACE_INDEX_WINDOWS
+    // traces each such draw's offset, bounds and mapped vertex range.
+    if constexpr (diag::kOn)
+    {
+        static const bool traceIndexWindows = diag::Flag("MW2_TRACE_INDEX_WINDOWS");
+        if (traceIndexWindows && indexOffset)
+            LOGI("index-window: draw=%llu frame=%llu offset=%d bounds=%u..%u vertices=%u..%u"
+                 " %s%s",
+                 (unsigned long long)g.draws, (unsigned long long)g.frames, indexOffset,
+                 least, most, lowestVertex, highestVertex,
+                 nonlinear ? "mapped per index" : "consecutive",
+                 place.indexed ? " indexed" : " counted");
     }
 
     // MW2_TRACE_SHADER_VERTS=<hex> dumps what a draw actually hands the GPU: the
@@ -1425,10 +1502,12 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             LOGK("verts:   fetch slot %u: arena %08X, %u dwords declared, stride %u",
                  slot, entry[0] & ~3u, (entry[1] >> 2) & 0xFFFFFF, stride);
             if (!stride || stride > 32) continue;
-            // Past highestVertex by the rectangle count: the fourth corner of
-            // each rectangle is written after the vertices the title gave.
-            const uint32_t last = highestVertex + rectangles;
-            for (uint32_t v = lowestVertex; v <= last && v < lowestVertex + 8; v++)
+            // Past the last vertex by the rectangle count: the fourth corner of
+            // each rectangle is written after the vertices the title gave, in a
+            // copy that counts from nought.
+            const uint32_t from = rectangles ? 0 : lowestVertex;
+            const uint32_t last = (rectangles ? highestVertex - lowestVertex : highestVertex) + rectangles;
+            for (uint32_t v = from; v <= last && v < from + 8; v++)
             {
                 const uint32_t at = (entry[0] & ~3u) + v * stride * 4;
                 if (at + stride * 4 > g.arenaBytes) break;
@@ -1485,10 +1564,11 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             const uint32_t va = stride >= 3 && (fetch[0] & 3) == 3 ? kernel::FromPhysical(fetch[0] & ~3u) : 0;
             bool outside = false;
             for (uint32_t corner = 0; va && !call.indexed && corner < call.indexCount &&
-                                      ((fetch[1] >> 2) & 0xFFFFFF) >= (corner + 1) * stride; corner++)
+                                      ((fetch[1] >> 2) & 0xFFFFFF) >= uint64_t(lowestVertex + corner + 1) * stride;
+                 corner++)
             {
                 uint32_t word;
-                std::memcpy(&word, guest::Base() + va + (corner * stride + 2) * 4, sizeof word);
+                std::memcpy(&word, guest::Base() + va + (uint64_t(lowestVertex + corner) * stride + 2) * 4, sizeof word);
                 const float z = std::bit_cast<float>(__builtin_bswap32(word));
                 outside |= !(z >= 0.0f && z <= 1.0f);
             }
@@ -1499,7 +1579,8 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
 
     // Named as a draw foreseen is (NameOf), from the targets it is drawn into.
     const Named pipelineName = NameOf(r, vertexName, pixelName, depthOnly, colourTarget->format,
-                                      depthTarget->format, colourTarget->samples, topology);
+                                      colourOnly ? VK_FORMAT_UNDEFINED : depthTarget->format,
+                                      colourTarget->samples, topology);
     const PipelineKey& key = pipelineName.key;
     // The depth and stencil tests and the culling are set per draw (below),
     // not built into the pipeline.
@@ -1547,8 +1628,11 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         uint64_t drawnId = 0;
         if (object)
         {
+            // An object is its indices and, where one index buffer draws
+            // several from different first vertices, its offset.
             const uint64_t words[] = {
-                uint64_t(call.indexAddress) | uint64_t(call.indexCount) << 32,
+                (uint64_t(call.indexAddress) | uint64_t(call.indexCount) << 32) ^
+                    uint64_t(uint32_t(indexOffset)) * 0x9E3779B97F4A7C15ull,
                 uint64_t(key.colourFormat) | uint64_t(key.depthFormat) << 32,
                 uint64_t(key.blendControl) | uint64_t(key.colourMask) << 32 | uint64_t(key.topology) << 36 |
                     uint64_t(key.samples) << 48,
@@ -2076,7 +2160,7 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         bound.pixelConstants = constants.pixelFloats;
     }
 
-    if (call.indexed || rectangles)
+    if (call.indexed || rectangles || place.indexed)
     {
         // The whole arena is bound once, and each draw names where its
         // indices start: a new binding every draw made the driver emit it
@@ -2141,7 +2225,7 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     colourTarget->draws++;
     // The depth target too, so a dump can tell a depth buffer some pass is
     // testing against from one no pass has ever bound.
-    depthTarget->draws++;
+    if (!colourOnly) depthTarget->draws++;
     if (edramMode == gpu::EdramMode::ColorDepth && key.colourMask &&
         !colourTarget->colourDrawsThisFrame++)
         colourTarget->framesWithColour++;
@@ -2263,8 +2347,9 @@ void vk::renderer::Foresee(const gpu::RegisterFile& r, const DrawCall& call)
     const uint32_t samples = clearRectangles ? SurfaceOfClear(r, ahead.clearHalf, ahead.passed).samples
                                              : surface.MsaaSamples();
 
-    const Named named = NameOf(r, vertexName, pixelName, depthOnly, colourFormat, g.depthFormat,
-                               HostSamples(samples), topology);
+    const bool colourOnly = ColourOnlyFrameDraw(r, surface.Pitch(), samples, pixel->translation);
+    const Named named = NameOf(r, vertexName, pixelName, depthOnly, colourFormat,
+                               colourOnly ? VK_FORMAT_UNDEFINED : g.depthFormat, HostSamples(samples), topology);
     // The pipelines the consumer makes at the draw are not asked of the workers.
     if (!AsyncPipelines() || named.noColour || (vertex->library && pixel->library)) return;
     if (!ahead.seen.insert(named.key).second) return;

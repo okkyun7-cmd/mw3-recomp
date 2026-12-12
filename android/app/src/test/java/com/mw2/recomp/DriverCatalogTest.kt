@@ -57,7 +57,7 @@ class DriverCatalogTest {
 
     @Test
     fun theTwoTestPhonesAreGivenTheTurnipTheyWereMeasuredWith() {
-        for (game in listOf("mw3", "mw2", "cod4", "aw", "bo3", "waw", "bo1")) {
+        for (game in listOf("mw3", "mw2", "cod4", "aw", "bo3", "waw", "bo1", "bo2")) {
             assertEquals(game, "turnip-27.0.0-r2", ids(thor, 33, game).first())
             assertEquals(game, "turnip-27.0.0-r2", ids(flip, 33, game).first())
         }

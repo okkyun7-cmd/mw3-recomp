@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.roundToInt
 
@@ -89,7 +90,14 @@ class GameHelp(context: Context, private val host: FrameLayout, private val pref
             )
             addView(line(context, R.string.game_help_pad, 12f, faint))
         }
-        addView(panel, FrameLayout.LayoutParams(dp(460), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        // The panel scrolls: on a landscape phone 720 dp tall (the K56) it is taller than the screen, and its
+        // OK and Don't show again buttons, at the bottom, were out of reach, so the help came back at every start.
+        val scroll = ScrollView(context).apply { addView(panel) }
+        addView(
+            scroll,
+            FrameLayout.LayoutParams(dp(460), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+                .apply { setMargins(0, dp(8), 0, dp(8)) },
+        )
     }
 
     val isOpen: Boolean

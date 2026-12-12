@@ -11,6 +11,8 @@
 #include "xma.h"
 #include "../guest.h"
 #include "../diagnostics.h"
+#include "../env.h"
+#include "../title.h"
 #include "../log.h"
 #ifdef MW2_ANDROID
 #include "../android/android.h"
@@ -960,8 +962,16 @@ void apu::xma::RegisterStore(uint32_t address, uint32_t value)
         // threads (XAudio2's own), which the mixer's callback waits for: on
         // a processor with more to do than it has cores for it was run tens
         // of milliseconds late with everything else, and the mixer with it.
-        thread_local const bool raised = (android::perf::RaiseAudioPriority(), true);
-        (void)raised;
+        // Not where the title kicks the decoder from the threads that make
+        // its frame: raised, every one of them runs ahead of the ring
+        // consumer and the recorder its frame waits for (T_XMA_KICK_RAISES,
+        // MW2_XMA_RAISE, docs/audio.md).
+        static const bool raises = env::Number("MW2_XMA_RAISE", T_XMA_KICK_RAISES) != 0;
+        if (raises)
+        {
+            thread_local const bool raised = (android::perf::RaiseAudioPriority(), true);
+            (void)raised;
+        }
 #endif
         ForEachContext((r - kRegKick0) * 32, value, [](Context& c) { c.Work(); });
     }

@@ -185,6 +185,65 @@ class PictureChecks(unittest.TestCase):
         found = checks(pictures)
         self.assertEqual(found.get("blocks"), detectors.FAIL)
 
+    def test_a_lattice_that_moves_with_the_picture_is_said_where_the_map_has_a_wall(self):
+        # A wall of blocks a block's size passing in a turn: the lattice slides with the picture, 6 pixels a frame.
+        wall = self.lattice(scene())
+        moving = [np.roll(wall, 6 * index, axis=1) for index in range(30)]
+        self.assertEqual(checks(moving).get("blocks"), detectors.FAIL)
+        self.assertEqual(checks(moving, block_wall=True).get("blocks"), detectors.NOTE)
+        # A game at 30 frames a second, recorded twice a frame: the repeated frames say nothing either way.
+        self.assertEqual(checks([picture for picture in moving for _ in range(2)], block_wall=True).get("blocks"),
+                         detectors.NOTE)
+
+    def test_a_lattice_that_stands_on_the_frame_fails_where_the_map_has_a_wall(self):
+        # The renderer's blocks keep their place while the view moves (the test above's lattice, frames 10 to 15)...
+        pictures = drifting(30)
+        for index in range(10, 16):
+            pictures[index] = self.lattice(pictures[index])
+        self.assertEqual(checks(pictures, block_wall=True).get("blocks"), detectors.FAIL)
+        # ...blocks of one grid that come and go from frame to frame, a third of them each time, are new in theirs...
+        rng = np.random.default_rng(7)
+        pictures = drifting(30)
+        for index in range(10, 16):
+            holed = pictures[index].copy()
+            for row in range(9):
+                for column in range(14):
+                    if rng.random() < 0.67:
+                        holed[60 + row * 34:77 + row * 34, 170 + column * 34:187 + column * 34] = 0
+            pictures[index] = holed
+        self.assertEqual(checks(pictures, block_wall=True).get("blocks"), detectors.FAIL)
+        # ...a chequer of blocks that swaps its squares every frame on a ground that shows nothing else (Modern
+        # Warfare 3's Dome's came back a block along over its sky) has nothing round it that moved with it...
+        ground = np.full((HEIGHT, WIDTH, 3), 128, np.uint8)
+        pictures = [ground] * 30
+        for index in range(10, 16):
+            chequer = ground.copy()
+            for row in range(8):
+                for column in range(20):
+                    if (row + column + index) % 2 == 0:
+                        chequer[100 + row * 16:114 + row * 16, 200 + column * 16:214 + column * 16] = 0
+            pictures[index] = chequer
+        self.assertEqual(checks(pictures, block_wall=True).get("blocks"), detectors.FAIL)
+        # ...and a lattice found a whole block along, with its picture, reads as the renderer's grid.
+        wall = self.lattice(scene())
+        self.assertEqual(checks([np.roll(wall, 16 * index, axis=1) for index in range(30)], block_wall=True).get(
+            "blocks"), detectors.FAIL)
+
+    def test_how_far_a_lattice_moved(self):
+        keep = np.ones((HEIGHT, WIDTH), bool)
+        wall = frames.block_picture(self.lattice(scene()))
+
+        def moved(before, now):
+            return frames.lattice_moved(before, now, frames.block_lattice(now, keep)[3], keep)
+
+        self.assertEqual(moved(wall, wall), 0.0)
+        # 5 pixels of the picture the block check reads, 960 wide, are 10 of one 1920 wide.
+        self.assertEqual(moved(wall, np.roll(wall, 5, axis=1)), 10.0)
+        # Blocks that were not in the frame before, or with another picture round them, are not found there.
+        self.assertTrue(np.isnan(moved(frames.block_picture(scene()), wall)))
+        self.assertTrue(np.isnan(moved(frames.block_picture(self.lattice(scene(seed=4))), wall)))
+        self.assertTrue(np.isnan(moved(None, wall)))
+
     def test_round_holes_are_not_a_block_lattice(self):
         # Solar's honeycomb wall through the encoder: holes of a block's size in rows and columns
         # with their corners gone, 0.85 of the box round each.
@@ -568,6 +627,7 @@ class Scenarios(unittest.TestCase):
         self.assertTrue(device.RUN_PREFS["seenGameHelp"])
         self.assertFalse(device.RUN_PREFS["touchControls"])
         self.assertFalse(device.RUN_PREFS["showStats"])
+
 
     def test_menu_steps_wait_for_screens_that_exist(self):
         for scenario in scenarios.SUITE:

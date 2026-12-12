@@ -35,7 +35,8 @@ Other games: [Modern Warfare 3](https://github.com/yassinsolim/mw3-recomp)
 | AYN Thor (120 Hz) | Snapdragon 8 Gen 2, Adreno 740 | 13 | **yes** | 119 (the heaviest views 102 to 112) |
 | Retroid Pocket Flip 2 (60 Hz) | Snapdragon 865, Adreno 650 | 13 | **yes** | 60 (the heaviest views 53 to 59) |
 | Any other Snapdragon | Adreno 6xx, 7xx, 8xx | 10 or later | no | none measured |
-| Mali, Xclipse, PowerVR | Mali-G57 and newer untested; Mali-G52, G76 and older not supported | 10 or later | no | none measured |
+| Skyth K56 (60 Hz) | Unisoc T620, Mali-G57 MC1 | 14 | **yes, slow** | 21 in S.S.D.D., 26 in a Rust match with six bots (Automatic); 11 with Best looking |
+| Other Mali, Xclipse, PowerVR | Other Mali untested; Mali-G52, G76 and older not supported | 10 or later | no | none measured |
 
 What to expect, and the reports players sent: [Supported devices and what to expect](#supported-devices-and-what-to-expect).
 
@@ -50,7 +51,7 @@ on the device (the Downloads folder is fine) or on its SD card.
    itself: tap **USE THIS FILE**. Otherwise tap **CHOOSE THE .ISO FILE** and
    tap it. The app checks that it is the right game, and only reads it.
 3. **Build the game.** Tap **BUILD THE GAME** and wait: about 3 minutes on
-   the AYN Thor, 5 on the Retroid Pocket Flip 2. The campaign and the
+   the AYN Thor, 5 on the Retroid Pocket Flip 2, 15 on a Skyth K56. The campaign and the
    multiplayer are built together. The first time, Android asks to allow
    notifications and to install the app's build tools: the screen says what
    to tap. Keep the charger in; you can leave the app, and a notification
@@ -116,8 +117,9 @@ graphics are compiled; see [Tips](#tips) and [Troubleshooting](#troubleshooting)
   that can. Only the disc's own version (1.0.557) is accepted; any other is
   refused rather than built wrong.
 - **An Android 10 or newer device with a Snapdragon 865 or better**, 8 GB of
-  RAM recommended. Tested: AYN Thor and Retroid Pocket Flip 2. Mali GPUs from
-  the G57 up are untested; Mali G52 and G76 (and older) are not supported.
+  RAM recommended. Tested: AYN Thor and Retroid Pocket Flip 2; a Skyth K56
+  (Mali-G57 MC1) runs it at 21 to 26 FPS. Other Mali GPUs from the G57 up are
+  untested; Mali G52 and G76 (and older) are not supported.
 - **About 8 GB free** for the disc image, on the device or an SD card, plus
   about 1 GB while the game is built.
 - **Languages.** The app follows the phone's language: English, Spanish,
@@ -129,9 +131,9 @@ graphics are compiled; see [Tips](#tips) and [Troubleshooting](#troubleshooting)
 ## Will my phone run it?
 
 **It is built and tested for a Snapdragon 865 or better. Below that, or on
-a Mali, nobody has played it comfortably yet.** The two devices the project
-tests are Snapdragons; what is said below of other chips is what players'
-logs showed.
+a Mali, nobody has played it comfortably yet.** The project's own devices
+are two Snapdragons and one Mali phone, a Skyth K56, where it plays slowly;
+what is said below of other chips is what players' logs showed.
 
 - **The least a phone needs:** Android 10 or newer, 8 GB of RAM recommended,
   and a graphics chip whose driver offers Vulkan with descriptor indexing
@@ -147,15 +149,16 @@ logs showed.
 - **Mali.** From the G57 up (Dimensity, Exynos, Tensor, Helio G96 and G99) a
   chip meets the requirements on paper. Mali-G52, G72, G76 and older (Helio G80
   to G95, Exynos 9611 and 9820, Kirin 980 and 990) have no descriptor indexing
-  and are refused at start-up. Nobody on the project has a Mali phone, so
-  Mali is fixed from players' logs. So far:
+  and are refused at start-up. The project has one Mali phone, a Skyth K56
+  (Mali-G57 MC1), where the game plays at 21 to 26 FPS; the rest of Mali is
+  fixed from players' logs. So far:
 
 | Phone | What the player saw | Where it stands |
 |---|---|---|
 | Mali-G610 MC6 (Dimensity 8100), driver r32 | Black screen, then "not responding", in Advanced Warfare, Modern Warfare 2 and 3 | The log shows the driver's shader compiler aborting on one of our vertex shaders, whose position is a NaN the game makes on purpose to hide a vertex. The next update has a fix for the Mali-G610 black screen, untested on a Mali phone; this row will say so when a player confirms it |
 | Mali-G68 MC5 (Exynos 1380, Galaxy A35), driver r38 | Modern Warfare 2 at 20 to 30 FPS with the scene at 70%, some dark textures | The speed is the chip's: 35 to 43 ms a frame. The dark textures: the phone's own driver fails the app's test picture, which another (community) driver passes; not settled |
 | Mali-G57 MC2 (Helio G99, Galaxy A07), driver r54 | Modern Warfare 3 under 10 FPS | Not playable: the chip has two shader cores, the Galaxy A35's five need 35 to 43 ms a frame |
-| Mali-G57 MC1 (Unisoc T620, a K56), driver r41p0 | The first visit to a level showed a stale or grey picture, the HUD's text piled up as noise, for 7 to 38 seconds (7 to 9 in S.S.D.D.) | Fixed in the next update: a first visit to a level holds the picture while graphics are prepared (about 12 seconds in S.S.D.D.), with a "Preparing graphics for this level" notice in the app's language, then plays whole; the second visit is not held |
+| Mali-G57 MC1 (Unisoc T620, a K56), driver r41p0 | The first visit to a level showed a stale or grey picture, the HUD's text piled up as noise, for 7 to 38 seconds (7 to 9 in S.S.D.D.) | Fixed in v0.1.20: a first visit to a level holds the picture while graphics are prepared (about 12 seconds in S.S.D.D.), with a "Preparing graphics for this level" notice in the app's language, then plays whole; the second visit is not held |
 
 - **Find out in two minutes:** install the app, start the game, and after a
   few minutes of play open **Menu → Share performance report**. "The graphics
@@ -165,7 +168,7 @@ logs showed.
 
 ## Supported devices and what to expect
 
-Two devices are tested by the project, on every release. Nothing else is:
+Three devices are tested by the project. Nothing else is:
 what is said of other devices below is what their players reported, and no
 more.
 
@@ -174,7 +177,8 @@ more.
 | AYN Thor (Snapdragon 8 Gen 2, Adreno 740, 120 Hz) | **yes, every release** | 119 FPS; the heaviest views 102 to 112 |
 | Retroid Pocket Flip 2 (Snapdragon 865, Adreno 650, 60 Hz; the Retroid Pocket 5 has the same chip) | **yes, every release** | 60 FPS; the heaviest views 53 to 59 |
 | Any other Snapdragon (Adreno 6xx, 7xx, 8xx) | no | Unknown. Expect less than a tested device of the same class, and tell us ([below](#on-a-device-we-have-not-tested)) |
-| Mali, Xclipse, PowerVR | no | Unknown; see [Will my phone run it?](#will-my-phone-run-it) |
+| Skyth K56 (Unisoc T620, Mali-G57 MC1, 60 Hz) | **yes, slow** | 21 FPS in S.S.D.D. and 26 in a Rust match with six bots (Automatic); 11 with Best looking. The game builds on the phone in 15 minutes |
+| Other Mali, Xclipse, PowerVR | no | Unknown; see [Will my phone run it?](#will-my-phone-run-it) |
 
 ### On a device we have not tested
 

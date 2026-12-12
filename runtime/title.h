@@ -333,6 +333,19 @@
 #define T_Live_VerifySignedFile 8256A100  // the multiplayer's below
 #define T_D3D_Present          826EAD10   // the one caller of VdSwap
 #define T_D3D_ArenaWait        826F0530
+// The routines every shader the title loads goes through (shader_preload.cpp),
+// in title update 5's executable (the one this block is of): sub_826EF850 is
+// Modern Warfare 3's sub_820984F0 word for word (the leaf of fourteen that
+// clears the 40-byte resource header and stores the program at +24), and
+// sub_826FC948 its sub_820A4468 (393 instructions, equal but for what the
+// linker fills, with the four large immediates 22413312, 3145728,
+// -1077542912 and -1077936128), each the only match in the image and called
+// from three places. Handed over for the app's list of the pipelines a level
+// is known to be drawn with (T_SHADERS_KNOWN, gpu/vulkan/known_pipelines.h);
+// where no list is in use nothing is done with them, as before.
+#define T_D3D_InitPixelShader  826EF850
+#define T_D3D_PatchVertexFetches 826FC948
+#define T_SHADERS_KNOWN        1
 #define T_DEV_PresentInterval  14000u     // the flip packet writer, sub_826EA850
 #define T_DEV_ProgressBlock    11024u
 // The streamed images' move, as the multiplayer's: the same function with
@@ -1053,6 +1066,17 @@
 // MW3's sub_8209B5E8 instruction for instruction (and MW2's, by
 // tools/port_hooks.py): the first load is [device+11024].
 #define T_D3D_ArenaWait        820DD7F8
+// The routines every shader the title loads goes through (shader_preload.cpp):
+// sub_820DB2B8 is MW3's sub_820984F0 word for word (the leaf of fourteen),
+// called from two places, and sub_820E54C0 its sub_820A4468 (393
+// instructions, equal but for what the linker fills, with its four large
+// immediates), called from three, each the only match in the image. For the
+// app's list of a level's pipelines (T_SHADERS_KNOWN,
+// gpu/vulkan/known_pipelines.h); where no list is in use nothing is done with
+// the programs, as before the title had the hooks.
+#define T_D3D_InitPixelShader  820DB2B8
+#define T_D3D_PatchVertexFetches 820E54C0
+#define T_SHADERS_KNOWN        1
 // The device structure, from the flip packet writer (sub_820D82E8, MW3's
 // sub_820A11B8), which reads 11028, the present interval, 12284 (MW3: 12156),
 // 11028 and 11069 in MW3's order.
@@ -1459,6 +1483,39 @@
 // checkpoint, the one file on the device, which Resume Game loads; unhooked,
 // a match wrote nothing. A request whose name begins so stays in memory.
 #define T_SAVE_NAME_KEPT_IN_MEMORY "autosave\\nazi_zombie"
+// A save is made in two halves, and the file holds both. The server's (the
+// game's state: entities, scripts) is put in the save's first buffer by the
+// request itself (sub_821CE550). The client's (the effects, the HUD and the
+// rest it keeps) is put in the second buffer by the client's own frame
+// (sub_8212C8A8 calls sub_822C5950 when the server's command to save has
+// reached it, a frame or more after the request): it plays the client's
+// state into the buffer at +0x8050 of the newest save (sub_82212518 while
+// sv_running), puts that length in the save's header and sets the byte at
+// +0x10500, which stays set until the next save in the object begins
+// (sub_822127A0 clears it). A request that writes (flag 4) waits for the
+// byte (sub_821CBAD0 writes a pending save once it is set); the write of
+// `savegame_lastcommit` (sub_822472B0, sub_82213168) does not look. A script's
+// SaveGame commits in the call that finishes the request, before the client's
+// half is made, and on the console the command comes much later (Save and
+// Quit); written the moment the commit was told, the file had a second
+// buffer of 4 bytes and a header that gave its length as 0, which the title
+// cannot read back: it asks for the 0 bytes and takes the answer "nothing
+// read" for a failed device (sub_822AD2A0, GAME_SAVE_UNABLE_TO_READ_FROM_DEVICE
+// from sub_82212180, called by the loader sub_82212C88).
+#define T_CL_SaveClientPart    822C5950
+#define T_SAVE_CLIENT_PART_DONE 0x10500u
+// The file the loader (sub_82212C88) takes: a header of 1112 bytes (its first
+// word the version, 294) then the two buffers, each read whole, in the
+// lengths the header gives at +1104 and +1108 (at most 0x140000 and
+// 0x100000 bytes; a length of 0 is a read of 0 bytes, which fails). Its
+// package is `savegame.svg`, and so is the file in it.
+#define T_SAVE_FILE_NAME       "savegame.svg"
+#define T_SAVE_FILE_VERSION    294u
+#define T_SAVE_FILE_HEADER     1112u
+#define T_SAVE_FILE_LENGTH_A   1104u
+#define T_SAVE_FILE_LENGTH_B   1108u
+#define T_SAVE_FILE_MAX_A      0x140000u
+#define T_SAVE_FILE_MAX_B      0x100000u
 
 // the kernel's data imports: the image's own import records, found by their
 // (library, ordinal) words 0x000100AD, 0x00010059 and 0x00010193, each present once
@@ -2928,6 +2985,13 @@
 // large immediates (22413312, 3145728, -1077542912, -1077936128), 1572 bytes in
 // both, with the same sequence of structure accesses.
 #define T_D3D_PatchVertexFetches 820A4468
+// A level's pipelines are built from the app's list as these two hand over
+// their programs, as the multiplayer's are (T_SHADERS_KNOWN,
+// gpu/vulkan/known_pipelines.h); where the list is not in use every program
+// goes to the workers, as it did before the campaign had a list
+// (T_SHADERS_ELSE_PREPARED, shader_preload.cpp).
+#define T_SHADERS_KNOWN        1
+#define T_SHADERS_ELSE_PREPARED 1
 // MW2's sub_823A52F8 (destination, source, size, r6): the same 20 calls in the
 // same order (the callees map one to one, e.g. 820B9230 -> 82098BC8), the same
 // bit-field extracts on destination and size, and one device offset that moved
@@ -4009,6 +4073,53 @@
 #define T_SMALL_JQ_WAIT_US     200
 #else
 #define T_SMALL_JQ_WAIT_US     T_JQ_WAIT_US
+#endif
+
+// Whether a thread that kicks the XMA decoder is given Android's audio
+// priority (apu/xma.cpp), as the mixer's own thread is: 1 or 0. In most
+// titles the decoder is kicked from XAudio2's own threads, which the mixer's
+// callback waits for and which do little else, and that is what the raise is
+// for. A title whose job system kicks it from the threads that make its frame
+// has every one of them raised above the ring consumer and the command
+// recorder, which run at the game thread's priority and which the frame
+// waits for: they were left ready to run and not run for a tenth of a
+// second at a time (docs/audio.md has what was measured). MW2_XMA_RAISE says
+// otherwise.
+#ifndef T_XMA_KICK_RAISES
+#define T_XMA_KICK_RAISES      1
+#endif
+
+// Whether an event's set lets go the threads that wait for it at the set
+// itself, as the console's kernel does, or leaves them to look at the event
+// when they next run, which loses the set on them where a reset follows
+// before they have (kernel/objects.cpp, Event::Set): 1 or 0, which a title
+// says in its own block. Off for the titles that shipped before it: each
+// was brought up and tuned without it, and with it on the threads that
+// slept through such a set run (a title's worker threads, where its engine
+// wakes them with a set and a reset), which wants each title measured.
+// MW2_SET_LETS_GO=1 tries it on any of them, and the end of the run says
+// how many waits it ended and for which events.
+#ifndef T_SET_LETS_GO
+#define T_SET_LETS_GO          0
+#endif
+
+// Whether a draw's vertex index offset (VGT_INDX_OFFSET, gpu::IndexOffset) is
+// added to its vertices, as the chip adds it (vk::vertex_window): 1 or 0,
+// which a title says in its own block. On for a title brought up drawing by
+// it, whose meshes count their indices from their own first vertex in a
+// shared buffer. Off for the titles that shipped before it: the published
+// build (android 8b9942e3) never read the register, and each of them was
+// brought up, released and judged drawing its few offset draws (D3D's own
+// point that rasterises nothing, the image pool's block copies, Black Ops
+// III's and Modern Warfare 2's draws without indices at offsets up to 65,534
+// and 131,068) from the buffer's first vertices. With it on (next-update
+// 5ea60979) an Adreno 650 under Turnip took a GPU hang in Black Ops III's
+// Shadows of Evil and a GPU page fault in its multiplayer, the published
+// build neither in as many runs (GateNextFlip, 9 December 2026): off until
+// each shipped title is measured with it. Off, a draw's path is the
+// published build's. MW2_INDEX_OFFSET=1 or 0 says otherwise for any title.
+#ifndef T_INDEX_OFFSET
+#define T_INDEX_OFFSET         0
 #endif
 
 // How long a job worker with nothing to take keeps going round its queues

@@ -49,6 +49,30 @@ add_executable(durable-test
 target_include_directories(durable-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME durable COMMAND durable-test)
 
+# ---- a checkpoint's file waits for its save to be whole --------------------
+# World at War's saves are made in two halves, the client's a frame or more
+# after the server's, and a script's SaveGame commits between them: a file
+# written at that commit has no second half and the title cannot read it back
+# (Resume Game: "Unable to read from memory device", C0262). The rule that
+# holds such a commit's file until the client's half is made
+# (runtime/checkpoint_gate.h).
+add_executable(checkpoint-gate-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoint_gate_test.cpp")
+target_include_directories(checkpoint-gate-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_test(NAME checkpoint-gate COMMAND checkpoint-gate-test)
+
+# ---- a save package the title cannot read back -----------------------------
+# What is judged unreadable of World at War's save file (a length of 0, a
+# file shorter than its header says, another version left alone) and what is
+# done with the package: the backup takes its place when it is whole, the
+# broken one is kept aside, the files are made here
+# (runtime/kernel/save_mend.h).
+add_executable(save-mend-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/save_mend_test.cpp"
+    "${MW2_RUNTIME}/kernel/save_mend.cpp")
+target_include_directories(save-mend-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_test(NAME save-mend COMMAND save-mend-test)
+
 # ---- the commit of a file written beside its place -------------------------
 # The shader cache is saved as "<cache>.tmp" renamed onto the cache. std::rename
 # fails on Windows when the cache is there, so a Windows run saved it once and
@@ -196,6 +220,17 @@ add_executable(miss-budget-test
 target_include_directories(miss-budget-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
 add_test(NAME miss-budget COMMAND miss-budget-test)
 
+# ---- which vertices a draw reaches ---------------------------------------------
+# The vertex index offset the chip adds to every index of a draw
+# (runtime/gpu/vulkan/vertex_window.h): the vertices reached, what of a
+# vertex buffer is copied for them, where the copy has to stand, and the
+# vertex stage's arithmetic over all three; nothing changed where the offset
+# is nought.
+add_executable(vertex-window-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/vertex_window_test.cpp")
+target_include_directories(vertex-window-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME vertex-window COMMAND vertex-window-test)
+
 # ---- whether a Mali builds a first visit's pipelines side by side -------------
 # On for an Arm GPU under driver r41 (where it was measured) with two compile
 # threads or more; off for every other chip and release unless asked, and where
@@ -260,6 +295,17 @@ add_executable(known-pipelines-test
 target_include_directories(known-pipelines-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
 add_test(NAME known-pipelines COMMAND known-pipelines-test)
 
+# ---- the textures a load's first frames bound, uploaded at the next load ------
+# The list's file read back as written and refused when it is anything else,
+# a load's entries first in the merged list with each fetch constant once, and
+# when a load and the frames after it are: a title that shows the interface
+# over the last world pass between two of them makes no load of it
+# (runtime/gpu/vulkan/textures_ahead.h).
+add_executable(textures-ahead-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/textures_ahead_test.cpp")
+target_include_directories(textures-ahead-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME textures-ahead COMMAND textures-ahead-test)
+
 # ---- how much the sound sink holds beyond what the device takes at once ------
 # The mixer's lateness and the device's silences (runtime/audio_cushion.h): a
 # story movie's sound over a level loading, on two fast cores (aw-recomp#22).
@@ -267,6 +313,50 @@ add_executable(audio-cushion-test
     "${CMAKE_CURRENT_SOURCE_DIR}/audio_cushion_test.cpp")
 target_include_directories(audio-cushion-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME audio-cushion COMMAND audio-cushion-test)
+
+# ---- which titles raise the threads that kick the sound decoder -----------------
+# T_XMA_KICK_RAISES (runtime/title.h) for each title, as the title's own
+# definitions give it: the raise is for XAudio2's own threads; a title that
+# kicks the decoder from the threads that make its frame is left without it.
+# Registered line by line, not in the function: the workflow's count of
+# add_test lines is of lines.
+function(xma_raise_title name expected)
+    add_executable(xma-raise-${name}-test "${CMAKE_CURRENT_SOURCE_DIR}/xma_raise_titles.cpp")
+    target_include_directories(xma-raise-${name}-test PRIVATE "${MW2_RUNTIME}")
+    target_compile_definitions(xma-raise-${name}-test PRIVATE XMA_EXPECT_RAISES=${expected} ${ARGN})
+endfunction()
+xma_raise_title(mw2 1)
+xma_raise_title(mw3 1 XMA_AS_MW3=1)
+xma_raise_title(cod4 1 XMA_AS_COD4=1)
+xma_raise_title(aw 1 XMA_AS_AW=1)
+xma_raise_title(bo3 1 XMA_AS_BO3=1)
+add_test(NAME xma-raise-mw2 COMMAND xma-raise-mw2-test)
+add_test(NAME xma-raise-mw3 COMMAND xma-raise-mw3-test)
+add_test(NAME xma-raise-cod4 COMMAND xma-raise-cod4-test)
+add_test(NAME xma-raise-aw COMMAND xma-raise-aw-test)
+add_test(NAME xma-raise-bo3 COMMAND xma-raise-bo3-test)
+
+# ---- which titles add a draw's vertex index offset to its vertices ------------
+# T_INDEX_OFFSET (runtime/title.h) for each title, as the title's own
+# definitions give it: the titles that shipped before the renderer read the
+# register keep the published build's draw path, a title brought up with it
+# draws by it (docs/rendering.md, The vertex index offset). Registered line
+# by line, as the raise's.
+function(index_offset_title name expected)
+    add_executable(index-offset-${name}-test "${CMAKE_CURRENT_SOURCE_DIR}/index_offset_titles.cpp")
+    target_include_directories(index-offset-${name}-test PRIVATE "${MW2_RUNTIME}")
+    target_compile_definitions(index-offset-${name}-test PRIVATE INDEX_EXPECT_OFFSET=${expected} ${ARGN})
+endfunction()
+index_offset_title(mw2 0)
+index_offset_title(mw3 0 INDEX_AS_MW3=1)
+index_offset_title(cod4 0 INDEX_AS_COD4=1)
+index_offset_title(aw 0 INDEX_AS_AW=1)
+index_offset_title(bo3 0 INDEX_AS_BO3=1)
+add_test(NAME index-offset-mw2 COMMAND index-offset-mw2-test)
+add_test(NAME index-offset-mw3 COMMAND index-offset-mw3-test)
+add_test(NAME index-offset-cod4 COMMAND index-offset-cod4-test)
+add_test(NAME index-offset-aw COMMAND index-offset-aw-test)
+add_test(NAME index-offset-bo3 COMMAND index-offset-bo3-test)
 
 # ---- what the driver self-test asks of a driver -----------------------------
 # Its pixel shaders (runtime/gpu/vulkan/selftest.cpp): each the texture

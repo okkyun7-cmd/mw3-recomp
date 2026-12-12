@@ -58,10 +58,12 @@ int main()
     Check(scene_share::LevelFor(1) == scene_share::kLevels - 1, "less than 35% is the last step");
     Check(scene_share::LevelFor(0) == scene_share::kLevels - 1, "0 is the last step");
 
-    // A run's steps. A chip that is not a Mali (floor 58) and a Mali of the
-    // small kind under its 960x540 frame (58 too), as shipped: whole down to 58.
+    // The standard 58% floor and the small-Mali CoD4 campaign's 50%.
     Steps(58, 0, 0, 7, "no ceiling, floor 58");
     Steps(58, 100, 0, 7, "ceiling 100 is no ceiling");
+    Steps(50, 0, 0, 8, "small-Mali CoD4 floor extends the scene to 50%");
+    Steps(50, 64, 5, 8, "64% ceiling still allows the 50% step");
+    Steps(50, 42, 8, 9, "an explicit lower ceiling holds the 42% step");
     // A Mali under the console's frame (floor 42).
     Steps(42, 0, 0, 9, "no ceiling, floor 42");
     Steps(42, 100, 0, 9, "ceiling 100, floor 42");

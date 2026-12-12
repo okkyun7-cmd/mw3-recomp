@@ -78,6 +78,7 @@ class KitDiscsTest {
     @Test
     fun blackOpsIIITakesTheDiscsTwoExecutables() = assertEquals(bo3, accepted("bo3"))
 
+
     @Test
     fun modernWarfare3TakesTheDiscThePublishedAppInstallsAndNoOther() {
         assumeTrue(!mw3IsChosenHere())

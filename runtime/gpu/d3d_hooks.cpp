@@ -295,6 +295,7 @@ void live::SetDepthOfField(bool on)
 GUEST_HOOK(T_D3D_Present)
 {
     pacing::Note(pacing::kPresent);
+    if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
     Pace(ctx.r3.u32);
     Shadows();
     live::DetailAtPresent();
@@ -303,6 +304,7 @@ GUEST_HOOK(T_D3D_Present)
     GUEST_ORIG(T_D3D_Present)(ctx, base);
     HoldToLimit();
     pacing::Note(pacing::kPresentEnd);
+    if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
     gpu::Presented();
     stutters::TitlePresented();
 }

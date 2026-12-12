@@ -232,6 +232,24 @@ subset in `third_party/ffmpeg-xenia/`, with Xenia's hand-written `config.h`.
 Stock FFmpeg has only a packet-level XMA2 decoder, which cannot follow the
 frame-precise bit offsets and loop points a context works in.
 
+### Who the decoder's kick raises
+
+A thread that kicks the decoder is given Android's audio priority (nice -16)
+at its first kick, as the mixer's own thread is (`apu/xma.cpp`,
+`T_XMA_KICK_RAISES` in `runtime/title.h`, `MW2_XMA_RAISE=0|1`). That is how
+XAudio2's own threads are told from the title's: in most titles they are the
+decoder's only callers, the mixer's callback waits for them, and they do
+little else. A title whose job system kicks the decoder from the threads that
+make its frame has every one of them raised, and the ring consumer and the
+command recorder, which run at the game thread's -8 (they inherit it where
+they are made), are left a sixth of their weight behind the threads they
+serve: ready to run and not run for a tenth of a second at a time, and the
+frame limit is missed. Nothing in the runtime tells such a thread from
+XAudio2's: they are guest threads that call the same registers, the title's
+names for them are its own (`T_FRAME_PROCESSORS` places threads on cores and
+is not a role), so the setting is the title's, and such a title is left at
+-8 as its threads were before the raise.
+
 ## Diagnostics
 
 The end-of-run report (diagnostic builds) gives, for the driver, callbacks,

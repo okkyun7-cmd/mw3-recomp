@@ -1,10 +1,12 @@
 """The tool that writes the lists of known pipelines (tools/known_pipelines.py; runtime/gpu/vulkan/known_pipelines.h).
 
 On logs made up here: a list holds every pipeline the logs built, once, in the order the logs came to them; a list
-written before is added to and keeps its notes; the device the runs were on is in the heading; and a log of a device
+written before is added to and keeps its notes, its devices and its marks; the devices the runs were on are in the
+heading; a pipeline no run built while the sun cast no shadows is marked as drawn only with them; a log of a device
 that keys its pipelines by more than a list holds (render passes: the depth control and the mode) is refused, since a
-list of it would name pipelines that are not the ones its draws ask for. Nothing of a title is read: the logs' lines
-are two program names and numbers of state."""
+list of it would name pipelines that are not the ones its draws ask for, and so is a log of a start that rebuilt a
+previous run's recorded pipelines, which names every level that install drew. Nothing of a title is read: the logs'
+lines are two program names and numbers of state."""
 import importlib.util
 import io
 import os
@@ -20,6 +22,10 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 DEVICE = "Arm Mali (Mali-G57, vendor 13B5 device 90910010), driver Mali-G57 v1.r41p0 (41.0.0), Vulkan 1.3.225"
+ADRENO = "Qualcomm Adreno (Turnip Adreno (TM) 650, vendor 5143 device 06050002), driver Turnip Mesa 27.0.0-devel, Vulkan 1.3.367"
+SHADOWLESS = ("    0.348 [i] shadows: the sun casts none (sm_enable 0): no window of play has shown the room for them yet, or the"
+              " last one with them came late; MW2_SHADOWS=1 keeps them\n")
+SHADOWED = "   86.887 [i] shadows: the sun casts them again (sm_enable 1)\n"
 
 
 def built(vertex, pixel, colour=37, depth=129, topology=3, samples=1, blend="00010001", mask="F",
@@ -102,17 +108,70 @@ class KnownPipelinesTool(unittest.TestCase):
         self.assertEqual(tool.read_list(out)[0], [])
         self.assertIn(": 0 pipelines", Path(out).read_text("utf-8"))
 
+    def test_a_pipeline_drawn_only_with_the_shadows_on_is_marked(self):
+        # The Flip's run: A before the shadows came on, B and C after; the Thor's: C with them off.
+        flip = self.log("flip.log", [SHADOWLESS, built(*A), SHADOWED, built(*B), built(*C)], device=ADRENO)
+        thor = self.log("thor.log", [SHADOWLESS, built(*C)])
+        out = self.path("known.inc")
+        self.run_tool(out, flip, thor)
+        self.assertEqual([key[:2] for key in tool.read_list(out)[0]], [A, B, C])
+        self.assertEqual({key[:2] for key in tool.shadows_of(out)}, {B})
+        text = Path(out).read_text(encoding="utf-8")
+        self.assertIn("// Drawn only with the sun's shadows on (vk::known::kShadowsOnly): 1 of them.", text)
+        self.assertIn("0xF, 1, vk::known::kShadowsOnly },", text)
+        for line in text.splitlines():
+            self.assertTrue(line.startswith("// ") or tool.LISTED.fullmatch(line), line)
+        # Read back and added to, the mark stays where no run drew the pipeline without the shadows, and goes where
+        # a later one does.
+        self.run_tool(out, out)
+        self.assertEqual({key[:2] for key in tool.shadows_of(out)}, {B})
+        self.run_tool(out, out, self.log("later.log", [SHADOWLESS, built(*B)]))
+        self.assertEqual(tool.shadows_of(out), set())
+
+    def test_a_log_that_says_nothing_of_the_shadows_marks_nothing(self):
+        # Black Ops III's: its shadows are the title's, and no line says when they go or come.
+        out = self.path("known.inc")
+        self.run_tool(out, self.log("bo3.log", [built(*A), built(*B)]))
+        self.assertEqual(tool.shadows_of(out), set())
+        self.assertNotIn("kShadowsOnly", Path(out).read_text(encoding="utf-8"))
+
+    def test_a_run_begun_with_the_shadows_chosen_on_marks_what_it_built_alone(self):
+        chosen = "    0.022 [i] app: graphics: FPS limit 60, sun shadows on (chosen), field of view 85\n"
+        out = self.path("known.inc")
+        self.run_tool(out, self.log("on.log", [chosen, built(*A), built(*B)]), self.log("off.log", [SHADOWLESS, built(*A)]))
+        self.assertEqual({key[:2] for key in tool.shadows_of(out)}, {B})
+
+    def test_a_start_from_recorded_pipelines_is_refused(self):
+        log = self.log("warm.log", ["    0.415 [i] renderer: prewarming 287 recorded pipelines\n", built(*A)])
+        with self.assertRaises(SystemExit) as refused:
+            self.run_tool(self.path("known.inc"), log)
+        self.assertIn("fresh install", str(refused.exception))
+
+    def test_every_device_is_kept(self):
+        out = self.path("known.inc")
+        self.run_tool(out, self.log("k56.log", [built(*A)]), self.log("flip.log", [built(*B)], device=ADRENO))
+        self.run_tool(out, out, self.log("again.log", [built(*C)]))
+        self.assertEqual(tool.devices_of(out), [DEVICE, ADRENO])
+        self.assertEqual(tool.read_list(out)[1], DEVICE)
+
     def test_the_lists_the_app_carries_are_this_tools(self):
-        # Each list in the tree reads back whole: as many pipelines as its heading says, a device, a note.
+        # Each list in the tree reads back whole: as many pipelines as its heading says, as many marked as it says, the
+        # K56's device first (its runs are a list's first), a note.
         lists = sorted((ROOT / "runtime/gpu/vulkan").glob("known_*.inc"))
         self.assertEqual([path.name for path in lists],
-                         ["known_bo1.inc", "known_bo1mp.inc", "known_cod4.inc", "known_cod4mp.inc", "known_mw3mp.inc"])
+                         ["known_aw.inc", "known_bo1.inc", "known_bo1mp.inc", "known_bo3zm.inc", "known_cod4.inc",
+                          "known_cod4mp.inc", "known_mw3.inc", "known_mw3mp.inc"])
         for path in lists:
             keys, device = tool.read_list(str(path))
             text = path.read_text(encoding="utf-8")
             said = int(text.split(" pipelines (")[0].rsplit(" ", 1)[1])
             self.assertEqual(len(keys), said, path.name)
             self.assertEqual(len(keys), len(set(keys)), path.name)
+            marked = tool.shadows_of(str(path))
+            self.assertTrue(marked <= set(keys), path.name)
+            if marked:
+                self.assertIn(": %d of them.\n" % len(marked), text, path.name)
+            self.assertEqual(text.count("kShadowsOnly },"), len(marked), path.name)
             self.assertTrue(device and device.startswith("Arm Mali"), path.name)
             self.assertTrue(tool.notes_of(str(path)), path.name)
 

@@ -24,6 +24,9 @@ namespace kernel
 
     // The threads blocked in a kernel wait, and on what: for the watchdog.
     void ReportWaits();
+    // How many waits an event's set ended though a reset came before the
+    // waiting thread had run (objects.h, WakesKept), if any did.
+    void ReportWakesKept();
 
     void Initialise(const std::filesystem::path& gameRoot,
                     const std::vector<uint8_t>& xexHeader = {});

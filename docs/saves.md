@@ -46,9 +46,11 @@ a fresh one made, so the previous save still exists whole while the title is
 part-way through writing the new one — a kill between the two used to leave the
 player with neither (see [Surviving an interrupted
 write](#surviving-an-interrupted-write)). Only one generation is kept: the next
-save replaces it. Nothing reads it back automatically, because the file inside
-is MW2's own format and this runtime cannot tell a good one from a truncated
-one; recovering it means renaming the directory by hand. `XamContentDelete`
+save replaces it. The file inside is the title's own format, so nothing reads
+the backup back by itself unless this runtime has taken that format apart
+(World at War's, below: a package the title cannot read makes way for its
+backup when it is mounted); elsewhere recovering it means renaming the
+directory by hand. `XamContentDelete`
 removes it too, so deleting a save does not leave the old one behind, and
 `kernel::MovePlayerData` carries it along when a package is renamed to another
 player's number.
@@ -115,6 +117,36 @@ there is one file on the device and Resume Game loads it, so a save whose
 name begins `autosave\nazi_zombie` stays in memory, as it did unhooked
 (`T_SAVE_NAME_KEPT_IN_MEMORY`): written, it replaced the campaign's
 checkpoint.
+
+The save has two halves, and the file holds both (title.h has the addresses).
+The server's, the game's state, is put in the save by the request that makes
+it; the client's, the effects' and the HUD's state, is added by the client's
+own frame a frame or more later (85 ms on Windows). A script's `SaveGame`
+commits in the call that finishes its request, so the commit comes between
+the two, and `savegame_lastcommit` writes the committed save as it finds it:
+written at the commit, the file had a header that gave its second buffer as 0
+bytes and a second buffer of 4. The title asks for those 0 bytes and takes
+"nothing read" for a failed device, so such a file can never be loaded
+("Unable to read from memory device", `GAME_SAVE_UNABLE_TO_READ_FROM_DEVICE`,
+at the level's load after Resume Game). A commit whose save has no client
+half yet therefore leaves its file waiting (`checkpoint_gate.h`), and it is
+written when the client's half is made. A script that commits after the
+client's half (`SaveGameNoCommit`, then `CommitSave`) is written at once, as
+before.
+
+**A save that cannot be read** is put right where this runtime has taken the
+file apart (World at War's: a header of 1112 bytes and two buffers whose
+lengths it gives; `kernel/save_mend.cpp`). When the title mounts the package
+to read or write it, a file with a length of 0, a length the title does not
+take, or fewer bytes than its header says is judged unreadable; the package
+is moved aside as `<name>.bad` (one generation) and the backup
+(`<name>.bak`, the save before it) takes its place when it is whole, so the
+player goes back one save instead of meeting the error at every Resume Game.
+With no whole backup the package is gone and the title finds no save. A
+package that is not there while a whole backup is (a run cut off between the
+backup and the new package) is its backup again for a title that opens it to
+read. A file of another version is left to the title. `RotatePackage` then
+never puts an unreadable package over a whole backup.
 
 ## The profile (`kernel/profile.cpp`)
 

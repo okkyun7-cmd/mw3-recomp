@@ -95,7 +95,7 @@ def measured(source, mask, cache, times=None):
 
 def examine(recordings, out, log=None, dumps=None, mask="hud", assume_play=True, combat_from=None, play_from=0.0,
             expect_driver=None, thresholds=None, by_hand=False, over_at=None, rain=False, levels=0,
-            view_jumps=False, stopped=()):
+            view_jumps=False, stopped=(), block_wall=False):
     """Checks a run's recordings (file, seconds of the run at its start), frames and log; returns the report."""
     thresholds = thresholds or detectors.Thresholds()
     out = Path(out)
@@ -115,7 +115,7 @@ def examine(recordings, out, log=None, dumps=None, mask="hud", assume_play=True,
         times = log.dump_seconds if log is not None and Path(recording).is_dir() else None
         m = measured(recording, mask, out / f"measurements_{index}.npz", times)
         context = detectors.Context(log=log, offset=offset, assume_play=assume_play, combat_from=combat_from,
-                                    exempt=exempt, rain=rain, view_jumps=view_jumps)
+                                    exempt=exempt, rain=rain, view_jumps=view_jumps, block_wall=block_wall)
         found = detectors.from_pictures(m, context, thresholds)
         # Segments overlap by a few seconds; what the one before saw is not said twice.
         found = [finding for finding in found if finding.seconds > covered]
@@ -397,7 +397,8 @@ def record_on_device(scenario, name, serial, arguments):
                          dumps=dumps, mask="hud", combat_from=judged.combat_at(log),
                          play_from=play_from, expect_driver=arguments.driver,
                          over_at=judged.over_at(log), rain=judged.rain, view_jumps=judged.view_jumps,
-                         levels=0 if judged.level is None else judged.level + 1, stopped=stopped)
+                         levels=0 if judged.level is None else judged.level + 1, stopped=stopped,
+                         block_wall=judged.block_wall)
         if scenario.steps:
             (out / "steps.txt").write_text("\n".join(made) + "\n", encoding="utf-8")
         write_report(report, out, f"{name}/{scenario.name}")
@@ -472,7 +473,7 @@ def command_windows(arguments):
     # flash of one frame is seen one time in six and a patch only in a view
     # that stands, but what is seen is exact.
     report = examine([(dumped, 0.0)], out, log=log, mask="hud", play_from=scenario.play_from,
-                     combat_from=scenario.combat_from, over_at=scenario.over_at(log))
+                     combat_from=scenario.combat_from, over_at=scenario.over_at(log), block_wall=scenario.block_wall)
     write_report(report, out, f"windows/{scenario.name}")
     # A thousand frames are gigabytes; the pictures of the faults are kept.
     shutil.rmtree(dumped)
@@ -519,7 +520,8 @@ def command_calibrate(arguments):
         play_from = entry.get("play_from", 0.0)
         context = detectors.Context(log=log, assume_play=not entry.get("menu", False), offset=entry.get("offset", 0.0),
                                     combat_from=entry.get("combat_from"),
-                                    exempt=((0.0, play_from),) if play_from else ())
+                                    exempt=((0.0, play_from),) if play_from else (),
+                                    block_wall=entry.get("block_wall", False))
         if source.is_file() and source.suffix.lower() in (".png", ".jpg"):
             # One picture cannot show a fault lasting several frames: that the check sees it is its pass.
             failures = sorted({finding.check for finding in detectors.blocks(m, context, thresholds)})

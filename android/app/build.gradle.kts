@@ -259,6 +259,9 @@ android {
         // The multiplayer's library as a title update makes it, for an app
         // whose game has one (Advanced Warfare's, below); none otherwise.
         buildConfigField("String", "LIBRARY_MP_UPDATE", "\"\"")
+        // The campaign's, for an app whose game's update makes that executable
+        // another too; none otherwise.
+        buildConfigField("String", "LIBRARY_SP_UPDATE", "\"\"")
     }
 
     // The disc carries two executables and each is recompiled into a tree of

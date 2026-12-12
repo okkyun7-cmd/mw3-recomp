@@ -118,7 +118,7 @@ namespace gpu::detail
     // ---- census.cpp (diagnostics only)
 #if MW2_DIAGNOSTICS
     void CensusDraw(const RegisterFile& r, uint32_t primitive, uint32_t indexCount,
-                    bool indexed, EdramMode mode);
+                    bool indexed, EdramMode mode, uint64_t vertexHash, uint64_t pixelHash);
     // At each swap packet the parse meets.
     void CensusSwap();
     // At each present the title makes.
@@ -128,7 +128,7 @@ namespace gpu::detail
     void DumpBoundTextures(const RegisterFile& r);
     void ReportCensus();
 #else
-    inline void CensusDraw(const RegisterFile&, uint32_t, uint32_t, bool, EdramMode) {}
+    inline void CensusDraw(const RegisterFile&, uint32_t, uint32_t, bool, EdramMode, uint64_t, uint64_t) {}
     inline void CensusSwap() {}
     inline void CensusPresent() {}
     inline bool DumpingTextures() { return false; }

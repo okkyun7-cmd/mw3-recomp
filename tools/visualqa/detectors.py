@@ -84,6 +84,14 @@ class Thresholds:
     block_side_most: float = 38.0
     block_regular: float = 0.85
     block_frames: int = 3
+    # A wall of the map built of blocks a block's size and square (Context.block_wall): the renderer's blocks
+    # stand on the frame's own grid, or come and go on it, a wall's move with the picture. Where the scenario says
+    # its map has such a wall, a run of lattice frames is the wall when in at least this share of its frames the
+    # blocks were in the frame before, with what is round them, this far away or further (frames.lattice_moved,
+    # pixels of a frame 1920 wide: one pixel of the picture the block check reads): said, not judged. A lattice
+    # that stands, is new in its frame or came back a block along is judged as anywhere else.
+    block_wall_moved: float = 2.0
+    block_wall_share: float = 0.5
     # Black, white and one-colour frames, in play: how much of the frame, and
     # for how long. A fade between scenes is black for under two seconds; the
     # world missing behind the HUD (Black Ops III) stays.
@@ -183,6 +191,9 @@ class Context:
     rain: bool = False
     # Whether the map shows a frame of another view now and then, as the PC build does (Thresholds.view_jump_share).
     view_jumps: bool = False
+    # Whether the map has a wall of blocks of a block's size (Thresholds.block_wall_moved): a lattice that moves
+    # with the picture is the wall.
+    block_wall: bool = False
 
     def run_seconds(self, seconds):
         return seconds + self.offset
@@ -320,18 +331,31 @@ def local_flicker(m, context, t, whole_rows=()):
     return findings
 
 
+def _moves_with_the_picture(m, group, t):
+    """Whether a run of lattice frames is a wall of the map: in most of its frames (a repeated frame of the
+    recording says nothing) its blocks moved with what is round them since the frame before."""
+    rows = [row for row in group if not m.repeat[row]]
+    moved = sum(1 for row in rows if m.blocks_moved[row] >= t.block_wall_moved)
+    return bool(rows) and moved >= t.block_wall_share * len(rows)
+
+
 def blocks(m, context, t):
     """Frames with a lattice of blocks left out or drawn alone."""
     rows = [int(row) for row in np.flatnonzero((m.blocks >= t.block_count) & (m.blocks_regular >= t.block_regular)
                                              & (m.blocks_side >= t.block_side_least) & (m.blocks_side <= t.block_side_most))
             if context.in_play(m.seconds[row])]
-    severity = FAIL if len(rows) >= t.block_frames else WARN
+    groups = _grouped(rows, m.seconds)
+    walls = [context.block_wall and _moves_with_the_picture(m, group, t) for group in groups]
+    judged = sum(len(group) for group, wall in zip(groups, walls) if not wall)
+    severity = FAIL if judged >= t.block_frames else WARN
     findings = []
-    for group in _grouped(rows, m.seconds):
+    for group, wall in zip(groups, walls):
         worst = max(group, key=lambda row: m.blocks[row])
+        text = f"a lattice of {int(m.blocks[worst])} blocks {int(m.blocks_side[worst])} px a side, in {len(group)} frames"
+        if wall:
+            text += ", moving with the picture: the map's own wall of blocks, not judged"
         findings.append(Finding(
-            "blocks", severity, context.run_seconds(m.seconds[worst]),
-            f"a lattice of {int(m.blocks[worst])} blocks {int(m.blocks_side[worst])} px a side, in {len(group)} frames",
+            "blocks", NOTE if wall else severity, context.run_seconds(m.seconds[worst]), text,
             frame=worst, until=context.run_seconds(m.seconds[group[-1]]), count=len(group)))
     return findings
 

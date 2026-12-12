@@ -37,7 +37,7 @@ Other games: [Modern Warfare 3](https://github.com/yassinsolim/mw3-recomp)
 | AYN Thor (120 Hz) | Snapdragon 8 Gen 2, Adreno 740 | 13 | **yes** | 103 to 118 |
 | Retroid Pocket Flip 2 (60 Hz) | Snapdragon 865, Adreno 650 | 13 | **yes** | 59 to 60 |
 | Any other Snapdragon | Adreno 6xx, 7xx, 8xx | 10 or later | no | none measured |
-| Skyth K56 (60 Hz) | Unisoc T620, Mali-G57 MC1 | 14 | **yes, playable but slow** | 16 in a bots match, the whole map drawn |
+| Skyth K56 (60 Hz) | Unisoc T620, Mali-G57 MC1 | 14 | **yes, playable but slow** | 10 to 11 in a Combine match with three bots a side, 11 in Shadows of Evil (Automatic); 7 to 8 with Best looking; the whole map drawn |
 | Other Mali, Xclipse, PowerVR | not measured with this game; Mali-G52, G72, G76 and older not supported | 10 or later | no | none measured |
 
 ## Quick start
@@ -140,7 +140,7 @@ and attach that file.
   RAM recommended. Tested: AYN Thor (Snapdragon 8 Gen 2) and Retroid Pocket
   Flip 2 (Snapdragon 865). On the project's own Mali phone (a Skyth K56,
   Mali-G57 MC1) it is playable but slow: a multiplayer match draws the whole
-  map at about 16 FPS (Known limits); Mali-G52, G72, G76 and older are
+  map at about 10 to 11 FPS (Known limits); Mali-G52, G72, G76 and older are
   refused at start-up.
 - **Space:** the `.iso` stays where it is; the title update and packs take
   2 to 4 GB in the app, and the build needs about 1 GB free while it works.
@@ -170,7 +170,7 @@ More on the files and what the app checks: [docs/dlc.md](docs/dlc.md).
 | AYN Thor (Snapdragon 8 Gen 2, Adreno 740, 120 Hz) | **yes, every release** | 103 to 118 FPS (Shadows of Evil 103.5, The Giant 114.1, multiplayer on Combine 118.3) |
 | Retroid Pocket Flip 2 (Snapdragon 865, Adreno 650, 60 Hz) | **yes, every release** | 59 to 60 FPS (Shadows of Evil 59.7, The Giant 59.4, multiplayer on Combine 60.3) |
 | Any other Snapdragon (Adreno 6xx, 7xx, 8xx) | no | Unknown. Tell us with a performance report |
-| Skyth K56 (Unisoc T620, Mali-G57 MC1, 60 Hz) | yes, 1 December 2026 | **Playable but slow.** Setup and the 36-minute build work; the menus run at 20 to 51 FPS, a bots match on Combine at 16.0 FPS (1% low 6.1) with the whole map drawn |
+| Skyth K56 (Unisoc T620, Mali-G57 MC1, 60 Hz) | yes, 1 and 9 December 2026 | **Playable but slow.** Setup and the 36-minute build work (40 min 55 s on 9 December, on a hot phone); the title screen runs at 47 to 52 FPS and the menus at 13 to 20, a bots match on Combine at 10 to 11 FPS (16.0 measured on 1 December), Shadows of Evil at 11.4 (1% low 3.7), with the whole map drawn; with Best looking 7.2 and 7.9 |
 | Other Mali, Xclipse, PowerVR | no | Not measured with this game |
 
 ## What works
@@ -205,6 +205,14 @@ This is a first release. What has **not** been shown:
   only to round 1.
 - **A thin streak from a zombie's head** shows for one frame now and then in
   Shadows of Evil (one to nine frames in a match of 4,000 on the Flip 2).
+- **A graphics-chip fault on the Flip 2, cause not yet found.** A test
+  build of v0.1.6 that added each draw's vertex index offset to its
+  vertices (the console's rule, which v0.1.5 never applied) met two of
+  them in 22 plays on a Retroid Pocket Flip 2: once the device was lost 25
+  s into the first Shadows of Evil after the update, once in a Combine
+  match the kernel logged a GPU page fault and the game went on. v0.1.6
+  therefore draws as v0.1.5 did, a precaution and not a found cause: with
+  it, none in 14 plays, and v0.1.5 none in 19.
 - **Online play is the project's own server or your own network**, not Xbox
   LIVE. With *Online* chosen in the app's Settings (the default) the game
   opens signed in to the project's server: **Multiplayer**, Public Match,
@@ -216,20 +224,25 @@ This is a first release. What has **not** been shown:
   Game**, which lists the lobbies on your own network.
 - **Mali: playable but slow on the one Mali tested.** On a Skyth K56
   (Unisoc T620, Mali-G57 MC1, Android 14, the phone's own driver r41p0) the
-  release-signed v0.1.3 app sets up from the disc and title update, its
-  driver self-test passes and the game builds on the phone in 35 min 50 s.
-  The menus draw correctly (51 FPS on the title screen, 20 in the
-  multiplayer lobby, Automatic preset). Up to v0.1.3 most of a multiplayer
-  map was not drawn (the sky and a flat water plane showed through): the
-  phone's driver does not keep the depth and stencil tests across a change
-  of pipeline, and the world failed its stencil test. Since v0.1.4 the app
-  sets those tests again on a Mali, and on a Mali only, and the whole map
-  draws with the weapon in front of it. A Team Deathmatch on Combine with
-  bots then runs at 16.0 FPS (1% low 6.1), the graphics chip taking about
-  62 ms a frame with the scene already at 42% of its size; the same build
-  without the fix (`MW2_STATE_AFTER_BIND=0`) ran at 18.7 FPS (51 ms) with
-  the map missing. Shadows of Evil and the Best looking preset were not
-  measured on it.
+  release-signed app sets up from the disc and title update, its driver
+  self-test passes and the game builds on the phone in 36 min on 1 December
+  (v0.1.3) and 40 min 55 s on 9 December (v0.1.6, a phone at 80 to 87 C).
+  The menus draw correctly (title screen 47 to 52 FPS, the multiplayer
+  menu 13 to 19 and the LAN lobby 19 to 20, Automatic preset; the game is
+  held to 30, so Android's frame counter reads twice what the game draws).
+  Up to v0.1.3 most of a
+  multiplayer map was not drawn (the sky and a flat water plane showed
+  through): the phone's driver does not keep the depth and stencil tests
+  across a change of pipeline, and the world failed its stencil test. Since
+  v0.1.4 the app sets those tests again on a Mali, and on a Mali only, and
+  the whole map draws with the weapon in front of it. A Team Deathmatch on
+  Combine with three bots a side ran at 16.0 FPS (1% low 6.1) on 1
+  December; later measurements on 7 and 9 December, of the published build
+  (10.9, and 11.0 to 11.3) and of the next update (11.5, and 9.3 to 10.4
+  over a whole match), put it at 10 to 11, so
+  that figure is out of date. Shadows of Evil ran at 11.4 FPS (1% low 3.7,
+  the graphics chip 89 ms a frame) over 61 s with Automatic, and with Best
+  looking Combine ran at 7.2 FPS and Shadows of Evil at 7.9.
 - **Only two devices play it at full speed.** Anything that is not a
   Snapdragon with an Adreno GPU may not start at all, or may draw wrong.
 

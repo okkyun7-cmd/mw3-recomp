@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.annotation.StringRes
 import kotlin.concurrent.thread
 
 /**
@@ -300,17 +301,30 @@ class GameBuildService : Service() {
             start(context, state.automatic)
         }
 
+        /**
+         * The word for what a step builds: a title of the disc, or one a title update adds ([fromUpdate]), which is
+         * the update's campaign ([updateCampaign]: an update that makes both of a game's executables another) or its
+         * multiplayer. The text said "multiplayer with your title update" of the campaign's library too.
+         */
+        @StringRes
+        internal fun buildName(fromUpdate: Boolean, multiplayer: Boolean, updateCampaign: Boolean): Int = when {
+            fromUpdate && updateCampaign -> R.string.build_name_update_campaign
+            fromUpdate -> R.string.build_name_update
+            multiplayer -> R.string.build_name_multiplayer
+            else -> R.string.build_name_campaign
+        }
+
         /** [progress] in a line, for the notification and the screen. */
         fun describe(context: Context, progress: GameBuild.Progress): String {
             val title = GameBuild.kit(context)?.titles?.firstOrNull { it.library == progress.library }
             val name = context.getString(
-                when {
+                buildName(
                     // The one a title update adds beside the disc's; Black Ops
                     // III's two are its only ones and go by their own names.
-                    title?.fromUpdate == true && title.title == null -> R.string.build_name_update
-                    title?.title == Title.MULTIPLAYER -> R.string.build_name_multiplayer
-                    else -> R.string.build_name_campaign
-                },
+                    fromUpdate = title?.fromUpdate == true && title.title == null,
+                    multiplayer = title?.title == Title.MULTIPLAYER,
+                    updateCampaign = TitleUpdate.LIBRARY_SP.isNotEmpty() && progress.library == TitleUpdate.LIBRARY_SP,
+                ),
             )
             return when (progress.step) {
                 GameBuild.Step.IDLE -> context.getString(R.string.build_starting)

@@ -95,6 +95,15 @@ def vector128_unary(name):
     return decode
 
 
+def vector128_unary_shared(name):
+    """vD,vB of a VMX128 instruction with one operand, in place or not (`_aa`)."""
+    def decode(address, x):
+        d = ((x >> 21) & 31) | ((x & 0xC) << 3)
+        b = ((x >> 11) & 31) | ((x & 3) << 5)
+        return forms(name, [f"v{d}", f"v{b}"]), None
+    return decode
+
+
 def mulhd(address, x):
     if x & 1:
         raise SystemExit(f"{address:08X}: mulhd. sets cr0, which the hook does not")
@@ -116,6 +125,15 @@ def stvebx(address, x):
     return ("PpcStvebx", [f"v{s}", f"r{b}"]), None
 
 
+def stvebx_any(address, x):
+    """stvebx with rA of zero (`PpcStvebx`) or with two address registers (`PpcStvebxIndexed`, `_abb` for one
+    register named twice)."""
+    s, a, b = (x >> 21) & 31, (x >> 16) & 31, (x >> 11) & 31
+    if a == 0:
+        return ("PpcStvebx", [f"v{s}", f"r{b}"]), None
+    return forms("PpcStvebxIndexed", [f"v{s}", f"r{a}", f"r{b}"]), None
+
+
 def bdnzt(address, x):
     if x & 3:
         raise SystemExit(f"{address:08X}: bdnzt with a link or an absolute address")
@@ -124,6 +142,59 @@ def bdnzt(address, x):
     if offset & 0x8000:
         offset -= 0x10000
     return (f"PpcBdnzt_{('lt', 'gt', 'eq', 'so')[bit & 3]}", ["ctr", f"cr{bit >> 2}"]), address + offset
+
+
+# The general set's (below): AltiVec forms the titles above have only as
+# VMX128 or not at all, the branches on a comparison's summary bit, cror,
+# crorc, mfctr.
+def vector_unary(name):
+    """vD,vB of an AltiVec instruction with one operand: `_aa` is in place."""
+    def decode(address, x):
+        return forms(name, [f"v{(x >> 21) & 31}", f"v{(x >> 11) & 31}"]), None
+    return decode
+
+
+def vctuxs(address, x):
+    if (x >> 16) & 31:
+        raise SystemExit(f"{address:08X}: vctuxs with a scale of 2^{(x >> 16) & 31}, for which the runtime has no form")
+    return forms("PpcVctuxs", [f"v{(x >> 21) & 31}", f"v{(x >> 11) & 31}"]), None
+
+
+def summary_branch(taken_when_set, returns=False):
+    """bso and bns target, bsolr: the hook says whether the summary bit of the
+    field is set; (where it goes when it is, where when it is not), each an
+    address or "return"."""
+    def decode(address, x):
+        options, bit = (x >> 21) & 31, (x >> 16) & 31
+        # Branch on the bit alone (no count), set (12) or clear (4); the two
+        # low bits of the options are the predicted direction.
+        if x & 3 or bit & 3 != 3 or options & 0x1C != (12 if taken_when_set else 4):
+            raise SystemExit(f"{address:08X}: {x:08X} is not a plain branch on a summary bit")
+        if returns:
+            ways = ("return", address + 4)
+        else:
+            offset = x & 0xFFFC
+            if offset & 0x8000:
+                offset -= 0x10000
+            ways = (address + offset, address + 4) if taken_when_set else (address + 4, address + offset)
+        return ("PpcCrSummary", [f"cr{bit >> 2}"]), ways
+    return decode
+
+
+def condition_or(name):
+    """cror and crorc crbD,crbA,crbB: the three bits in the hook's name and
+    their fields its registers."""
+    def decode(address, x):
+        bits = [(x >> 21) & 31, (x >> 16) & 31, (x >> 11) & 31]
+        fields = [f"cr{bit >> 2}" for bit in bits]
+        if len(set(fields)) != 3:
+            raise SystemExit(f"{address:08X}: {name} with two bits of one field, for which the runtime has no form")
+        return (name + "".join("_" + ("lt", "gt", "eq", "so")[bit & 3] for bit in bits), fields), None
+    return decode
+
+
+def mfctr(address, x):
+    return ("PpcMfctr", [f"r{(x >> 21) & 31}", "ctr"]), None
 
 
 DECODERS = {
@@ -136,6 +207,30 @@ DECODERS = {
     "vnor128": vector128("PpcVnor"), "vrfip128": vector128_unary("PpcVrfip"), "vsl": vector("PpcVsl"),
     "vavgsw": vector("PpcVavgsw"), "stvebx": stvebx,
 }
+# The general set (the runtime's PPC_EXTRA_GENERAL section): the titles that
+# have it, by MW2_TITLE, and its functions, each of them there in every form.
+# A title brought up since is named here and takes these in place of the
+# table above, whose functions are the forms the earlier titles have.
+GENERAL = set()
+GENERAL_DECODERS = {
+    "vmaxsh": vector("PpcVmaxsh"), "vminsh": vector("PpcVminsh"), "vandc": vector("PpcVandc"),
+    "vaddsbs": vector("PpcVaddsbs"), "vsubsbs": vector("PpcVsubsbs"), "vsububm": vector("PpcVsububm"),
+    "vaddsws": vector("PpcVaddsws"), "vcmpgtsh": vector("PpcVcmpgtsh"),
+    "vcmpgtsh.": vector_record("PpcVcmpgtshRc"), "vcmpgtsw.": vector_record("PpcVcmpgtswRc"),
+    "vpkswus": vector("PpcVpkswus"), "vpkuhus": vector("PpcVpkuhus"), "vrlh": vector("PpcVrlh"),
+    "vsrb": vector("PpcVsrb"), "vsrab": vector("PpcVsrab"), "vctuxs": vctuxs, "vrfip": vector_unary("PpcVrfip"),
+    "mulhd": mulhd, "mfctr": mfctr, "bdnzt": bdnzt,
+    "bso": summary_branch(True), "bns": summary_branch(False), "bsolr": summary_branch(True, returns=True),
+    "cror": condition_or("PpcCror"), "crorc": condition_or("PpcCrorc"),
+    # The VMX128 packs, nor and rounding, the shift of the whole vector, an unsigned word compare and the two
+    # element accesses a title with a WMV decoder and skinning code in vector form has.
+    "vpkuwus128": vector128("PpcVpkuwus"), "vpkuhus128": vector128("PpcVpkuhus"), "vnor128": vector128("PpcVnor"),
+    "vrfip128": vector128_unary_shared("PpcVrfip"), "vsl": vector("PpcVsl"), "vcmpgtuw": vector("PpcVcmpgtuw"),
+    "stvebx": stvebx_any, "lvehx": lvehx, "vslo128": vector128("PpcVslo"), "vpkuwum128": vector128("PpcVpkuwum"),
+    "vmaxuh": vector("PpcVmaxuh"), "vminuh": vector("PpcVminuh"),
+}
+if title.NAME in GENERAL:
+    DECODERS = GENERAL_DECODERS
 
 def vupkd3d(address, x):
     """vupkd3d128 vD,vB,type*4: the recompiler has three of the seven kinds of
@@ -144,6 +239,12 @@ def vupkd3d(address, x):
     kind = ((x >> 16) & 0x1F) >> 2
     d = ((x >> 21) & 31) | ((x & 0xC) << 3)
     b = ((x >> 11) & 31) | ((x & 3) << 5)
+    # The general set has the kind of four shorts besides, and each of the
+    # three with one register for both.
+    if title.NAME in GENERAL:
+        if kind not in (3, 4, 5):
+            raise SystemExit(f"{address:08X}: vupkd3d128 of kind {kind}, for which the runtime has no function")
+        return forms({3: "PpcVupkd3dHalf2", 4: "PpcVupkd3dShort4", 5: "PpcVupkd3dHalf4"}[kind], [f"v{d}", f"v{b}"]), None
     name = {3: "PpcVupkd3dHalf2", 5: "PpcVupkd3dHalf4"}[kind]
     if d == b:
         if kind != 5:
@@ -174,6 +275,12 @@ recorded = [(int(a, 16), m) for m, a in
             re.findall(r"^(\S+) at ([0-9A-Fa-f]+) has RC bit enabled but no comparison was generated", open(sys.argv[1]).read(), re.M)]
 counts, hooks = {}, []
 for address, mnemonic in sorted(recorded):
+    if mnemonic == "vcmpgtuh." and title.NAME in GENERAL:
+        # The comparison is written and its cr6 is not: the result is in vD.
+        counts[mnemonic] = counts.get(mnemonic, 0) + 1
+        hooks.append(f"\n[[midasm_hook]]\nname = \"PpcRecordCr6\"\naddress = 0x{address:08X}\n"
+                     f"registers = [\"v{(word(address) >> 21) & 31}\", \"cr6\"]\nafter_instruction = true\n")
+        continue
     if mnemonic not in RECORDING:
         raise SystemExit(f"{address:08X}: {mnemonic} records and the recompiler compares nothing; no hook is written for it")
     counts[mnemonic] = counts.get(mnemonic, 0) + 1
@@ -186,7 +293,11 @@ for address, mnemonic in sorted(found):
     counts[mnemonic] = counts.get(mnemonic, 0) + 1
     entry = (f"\n[[midasm_hook]]\nname = \"{name}\"\naddress = 0x{address:08X}\n"
              f"registers = [{', '.join(f'\"{r}\"' for r in registers)}]\n")
-    if target is None:
+    if isinstance(target, tuple):
+        # A branch whose two ways the decoder names, each an address or a return.
+        for way, to in zip(("true", "false"), target):
+            entry += f"return_on_{way} = true\n" if to == "return" else f"jump_address_on_{way} = 0x{to:08X}\n"
+    elif target is None:
         entry += f"jump_address = 0x{address + 4:08X}\n"
     else:
         entry += f"jump_address_on_true = 0x{target:08X}\njump_address_on_false = 0x{address + 4:08X}\n"
@@ -195,7 +306,10 @@ for address, mnemonic in sorted(found):
 text = open(title.TOML).read().split(MARK)[0].rstrip("\n") + "\n"
 summary = "\n# ".join(textwrap.wrap(", ".join(f"{m} ({n})" for m, n in sorted(counts.items())), 76))
 header = HEADER % summary
-if recorded:
+if any(mnemonic == "vcmpgtuh." for _, mnemonic in recorded):
+    header += ("# vcmpgtuh. is not stepped over: the recompiler writes its comparison, and\n"
+               "# the hook after it sets cr6.\n")
+elif recorded:
     header += ("# The forms that record (the names with a dot) are not stepped over: the\n"
                "# recompiler writes their operation, and the hook after it sets cr0.\n")
 with open(title.TOML, "w", newline="\n") as out:

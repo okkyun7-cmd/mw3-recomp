@@ -19,6 +19,12 @@
 #include "../../platform.h"
 #include "../../stutters.h"
 #include "../../words_hash.h"
+#include "../../file_commit.h"
+#include "../../title.h"
+#include "textures_ahead.h"
+#ifdef MW2_ANDROID
+#include "../../android/android.h"
+#endif
 
 #ifndef MW2_HAVE_VULKAN
 // No loader, so nothing here can be built. Every caller tolerates a cache that
@@ -63,6 +69,8 @@ uint64_t vk::textures::Epoch() { return 0; }
 uint32_t vk::textures::NameOf(uint64_t) { return 0; }
 void vk::textures::Rebind(uint64_t) {}
 void vk::textures::BeginUploads(uint32_t) {}
+void vk::textures::FrameDrew(bool) {}
+void vk::textures::UploadAhead() {}
 #else
 
 #include <algorithm>
@@ -339,6 +347,7 @@ namespace
         UploadSlot uploadSlots[vk::textures::kUploadSlots];
         UploadSlot* open = nullptr;   // uploads open between BeginUploads and EndSubmission
         uint64_t uploadsBatched = 0, uploadsAlone = 0, stagingOverflows = 0;
+        VkDeviceSize stagingPeak = 0;   // the largest a slot's staging buffer has been made
         // Set 1: every image two past its id, after the stand-ins, every
         // sampler at its slot (bindings.h).
         VkDescriptorPool bindlessPool = VK_NULL_HANDLE;
@@ -2514,6 +2523,7 @@ void vk::textures::BeginUploads(uint32_t index)
         {
             FreeStaging(slot.staging);
             if (!MakeStaging(slot.staging, size)) slot.staging = StagingBuffer{};
+            g.stagingPeak = std::max(g.stagingPeak, slot.staging.size);
         }
     }
     vkResetCommandPool(g.device, slot.pool, 0);
@@ -3076,6 +3086,309 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
     return true;
 }
 
+namespace
+{
+    namespace ahead = vk::textures::ahead;
+
+    // MW2_TEXTURES_AHEAD=0|1 (textures_ahead.h). Unset: on on a phone,
+    // where a level's first frames were measured, and off elsewhere.
+    bool AheadOn()
+    {
+        static const bool on = [] {
+            if (env::Text("MW2_TEXTURES_AHEAD")) return env::Flag("MW2_TEXTURES_AHEAD");
+#if defined(MW2_ANDROID) || defined(__ANDROID__)
+            return true;
+#else
+            return false;
+#endif
+        }();
+        return on;
+    }
+
+    // Of each frame of a load, the uploads ahead take this long at most and
+    // half the slot's staging buffer: the loading screen's own frame is a
+    // few draws, and an upload that overflows the buffer is a buffer made
+    // for it.
+    constexpr auto kAheadEachFrame = std::chrono::milliseconds(4);
+    // Entries looked at a frame, a few words of each: the list of 8,192 at
+    // most is gone through in sixteen frames.
+    constexpr size_t kLooksEachFrame = 512;
+    // An entry whose words are its own and whose bytes are not -- a texture
+    // the loader is part way through -- is signed again this many frames on.
+    constexpr uint64_t kSignAgainFrames = 30;
+    constexpr uint64_t kNotAgain = ~uint64_t(0);
+
+    struct Ahead
+    {
+        bool read = false;                // the list's file has been read, or found missing
+        std::vector<ahead::Entry> list;
+        // The frame from which each entry is looked at; kNotAgain in this
+        // load once it is uploaded, held already or not to be had.
+        std::vector<uint64_t> due;
+        size_t next = 0;                  // the entry looked at next
+        ahead::Course course;
+        uint64_t windowFrom = 0;          // the frame the window opened at
+        uint64_t ranAt = ~uint64_t(0);    // the frame UploadAhead last ran in
+        // The load's, said as its window opens.
+        uint64_t uploaded = 0, bytes = 0, nanos = 0, held = 0, refused = 0, signedOther = 0;
+        bool full = false;                // stopped at the budget
+        std::chrono::steady_clock::time_point lastUpload{};
+        // The run's, for the report.
+        uint64_t loads = 0, runUploaded = 0, runBytes = 0, kept = 0;
+    };
+    Ahead g_ahead;
+
+    // In the app's own cache folder, a file for each executable: the
+    // campaign's and the multiplayer's are one app's. Elsewhere, where it
+    // is asked for, in the working directory.
+    std::string AheadPath()
+    {
+        char name[48];
+        std::snprintf(name, sizeof name, "textures-ahead-%08X.bin", unsigned(T_ENTRY_POINT));
+#ifdef MW2_ANDROID
+        const std::string& cache = android::GetPaths().cache;
+        return cache.empty() ? std::string() : cache + "/" + name;
+#else
+        return name;
+#endif
+    }
+
+    void ReadAheadList()
+    {
+        Ahead& a = g_ahead;
+        a.read = true;
+        const std::string path = AheadPath();
+        std::vector<uint8_t> bytes;
+        if (std::FILE* file = path.empty() ? nullptr : std::fopen(path.c_str(), "rb"))
+        {
+            uint8_t chunk[16384];
+            for (size_t got; (got = std::fread(chunk, 1, sizeof chunk, file)) > 0;)
+                bytes.insert(bytes.end(), chunk, chunk + got);
+            std::fclose(file);
+        }
+        if (bytes.empty())
+        {
+            LOGI("textures: no list of textures to upload ahead yet (%s)", path.c_str());
+            return;
+        }
+        if (!ahead::Read(bytes.data(), bytes.size(), T_ENTRY_POINT, a.list))
+        {
+            LOGW("textures: %s is not a list of textures to upload ahead for this executable: the next"
+                 " load makes one", path.c_str());
+            return;
+        }
+        a.due.assign(a.list.size(), 0);
+        LOGI("textures: %zu textures to upload ahead, each once its memory holds its bytes (%s)",
+             a.list.size(), path.c_str());
+    }
+
+    // Off the renderer's thread: half a megabyte at most, and the storage
+    // takes its time. A run that ends first leaves the list it had.
+    void KeepAheadList(const std::vector<ahead::Entry>& list)
+    {
+        const std::string path = AheadPath();
+        if (path.empty()) return;
+        g_ahead.kept++;
+        std::thread([path, bytes = ahead::Write(T_ENTRY_POINT, list)] {
+            const std::string written = path + ".tmp";
+            std::FILE* file = std::fopen(written.c_str(), "wb");
+            if (!file)
+            {
+                LOGW("textures: could not write %s", written.c_str());
+                return;
+            }
+            const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+            if (std::fclose(file) != 0 || !ok)
+            {
+                std::remove(written.c_str());
+                LOGW("textures: could not write %s", written.c_str());
+                return;
+            }
+            std::error_code error;
+            if (!file_commit::Replace(written, path, error))
+                LOGW("textures: could not keep the list of textures to upload ahead: %s", error.message().c_str());
+        }).detach();
+    }
+
+    // What an entry's memory holds now: nothing that could be it (no
+    // memory there, ranges of other sizes), not yet its words, its words
+    // and other bytes, or its bytes.
+    enum class Holds { Never, NotYet, Other, Its };
+    Holds Look(const ahead::Entry& entry, const gpu::TextureFetch& fetch)
+    {
+        if (!fetch.IsTexture() || (!entry.baseBytes && !entry.mipBytes)) return Holds::Never;
+        const gpu::TextureExtents extents = gpu::ExtentsOf(fetch);
+        const uint8_t* base = HostAddress(extents.baseAddress);
+        const uint8_t* mips = HostAddress(extents.mipAddress);
+        // The ranges Upload reads and signs of this constant.
+        if ((base ? extents.baseBytes : 0) != entry.baseBytes) return Holds::Never;
+        if (entry.mipBytes && (!mips || extents.mipBytes != entry.mipBytes)) return Holds::Never;
+        for (uint32_t i = 0; i < ahead::kSamples; i++)
+        {
+            bool mip = false;
+            uint32_t offset = 0;
+            if (!ahead::SampleAt(i, entry.baseBytes, entry.mipBytes, mip, offset)) continue;
+            uint64_t word;
+            std::memcpy(&word, (mip ? mips : base) + offset, sizeof word);
+            if (word != entry.samples[i]) return Holds::NotYet;
+        }
+        return SignSource(extents.baseAddress, entry.baseBytes, extents.mipAddress, entry.mipBytes) ==
+                       entry.signature
+                   ? Holds::Its
+                   : Holds::Other;
+    }
+
+    void OpenAheadWindow()
+    {
+        Ahead& a = g_ahead;
+        // NewFrame has moved the count on: the frame that drew the world is
+        // the one before.
+        a.windowFrom = g.frame ? g.frame - 1 : 0;
+        a.loads++;
+        if (a.uploaded || a.held || a.refused)
+            LOGI("textures: %llu uploaded ahead during the load (%llu MB, %.0f ms of the renderer's thread), the"
+                 " last %.0f ms before the first frame that drew the world; %llu were held already, %llu refused%s;"
+                 " of a list of %zu",
+                 (unsigned long long)a.uploaded, (unsigned long long)(a.bytes >> 20), double(a.nanos) / 1e6,
+                 a.uploaded ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                         a.lastUpload).count()
+                            : 0.0,
+                 (unsigned long long)a.held, (unsigned long long)a.refused,
+                 a.full ? "; stopped at three quarters of the budget" : "", a.list.size());
+        a.runUploaded += a.uploaded;
+        a.runBytes += a.bytes;
+        a.uploaded = a.bytes = a.nanos = a.held = a.refused = a.signedOther = 0;
+        a.full = false;
+    }
+
+    // What the window's frames bound, as entries, merged into the list and
+    // kept for the next load: each image that is the cache's own, read from
+    // a fetch constant's memory, bound since the window opened, and whose
+    // memory the watch says nobody has written since it was signed -- so its
+    // signature and the words read now are of the bytes the image holds.
+    // One the title rewrites, or that came up empty, would never match.
+    void CloseAheadWindow()
+    {
+        Ahead& a = g_ahead;
+        if (!gpu::watch::Enabled()) return;
+        if (!a.read) ReadAheadList();
+        std::vector<ahead::Entry> fresh;
+        uint64_t textures = 0, bytes = 0;
+        for (const Image& image : g.images)
+        {
+            if (!image.image || image.borrowed || image.orphaned || image.rewritten || image.fromAnEmptyBlock ||
+                image.restageDue || (!image.sourceBytes && !image.mipBytes) || image.lastBound < a.windowFrom ||
+                !Unchanged(image))
+                continue;
+            const uint8_t* base = HostAddress(image.address);
+            const uint8_t* mips = HostAddress(image.mipAddress);
+            ahead::Entry entry{};
+            entry.baseBytes = uint32_t(image.sourceBytes);
+            entry.mipBytes = uint32_t(image.mipBytes);
+            entry.signature = image.signature;
+            bool readable = true;
+            for (uint32_t i = 0; i < ahead::kSamples && readable; i++)
+            {
+                bool mip = false;
+                uint32_t offset = 0;
+                if (!ahead::SampleAt(i, entry.baseBytes, entry.mipBytes, mip, offset)) continue;
+                const uint8_t* from = mip ? mips : base;
+                if (from) std::memcpy(&entry.samples[i], from + offset, sizeof entry.samples[i]);
+                else readable = false;
+            }
+            if (!readable) continue;
+            textures++;
+            bytes += image.bytes;
+            for (const std::array<uint32_t, 6>& name : image.names)
+            {
+                std::memcpy(entry.fetch, name.data(), sizeof entry.fetch);
+                fresh.push_back(entry);
+            }
+        }
+        a.list = ahead::Merge(fresh, a.list);
+        a.due.assign(a.list.size(), 0);
+        a.next = 0;
+        LOGI("textures: the first %u frames after the load bound %llu textures (%llu MB) under %zu fetch"
+             " constants; the list for the next load has %zu", ahead::kWindowFrames,
+             (unsigned long long)textures, (unsigned long long)(bytes >> 20), fresh.size(), a.list.size());
+        if (!fresh.empty()) KeepAheadList(a.list);
+    }
+}
+
+void vk::textures::FrameDrew(bool world)
+{
+    if (!AheadOn() || !g.device) return;
+    switch (g_ahead.course.Frame(world))
+    {
+    case ahead::Course::Step::Open: OpenAheadWindow(); break;
+    case ahead::Course::Step::Close: CloseAheadWindow(); break;
+    case ahead::Course::Step::None: break;
+    }
+}
+
+void vk::textures::UploadAhead()
+{
+    Ahead& a = g_ahead;
+    if (!AheadOn() || !g.device || !g.open || !a.course.Loading() || a.ranAt == g.frame) return;
+    a.ranAt = g.frame;
+    if (!a.read) ReadAheadList();
+    const size_t count = a.list.size();
+    if (!count || a.full) return;
+    const auto started = std::chrono::steady_clock::now();
+    const UploadSlot& slot = *g.open;
+    for (size_t looked = 0, most = std::min(count, kLooksEachFrame); looked < most; looked++)
+    {
+        const size_t i = a.next;
+        a.next = (a.next + 1) % count;
+        if (a.due[i] > g.frame) continue;
+        const ahead::Entry& entry = a.list[i];
+        std::array<uint32_t, 6> key{};
+        std::memcpy(key.data(), entry.fetch, sizeof entry.fetch);
+        if (g.byFetch.count(key))
+        {
+            a.due[i] = kNotAgain;
+            a.held++;
+            continue;
+        }
+        if (std::chrono::steady_clock::now() - started >= kAheadEachFrame ||
+            (slot.staging.buffer && slot.used * 2 >= slot.staging.size))
+            break;
+        // Room for what play then brings: the images an upload ahead makes
+        // are idle until play binds them, and past the budget the oldest
+        // idle ones go.
+        if (g.liveBytes >= g.budget / 4 * 3)
+        {
+            a.full = true;
+            break;
+        }
+        gpu::TextureFetch fetch;
+        std::memcpy(fetch.d, entry.fetch, sizeof fetch.d);
+        const Holds holds = Look(entry, fetch);
+        if (holds == Holds::Never) a.due[i] = kNotAgain;
+        if (holds == Holds::Other)
+        {
+            a.due[i] = g.frame + kSignAgainFrames;
+            a.signedOther++;
+        }
+        if (holds != Holds::Its) continue;
+        a.due[i] = kNotAgain;
+        const auto from = std::chrono::steady_clock::now();
+        const uint64_t before = g.uploadedBytes;
+        const char* error = nullptr;
+        if (Upload(fetch, &error) == kNone)
+        {
+            // Left to the draw, as if nothing had been tried.
+            g.byFetch.erase(key);
+            a.refused++;
+            continue;
+        }
+        a.lastUpload = std::chrono::steady_clock::now();
+        a.uploaded++;
+        a.bytes += g.uploadedBytes - before;
+        a.nanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(a.lastUpload - from).count());
+    }
+}
+
 void vk::textures::Report()
 {
     if constexpr (!diag::kOn) return;
@@ -3093,9 +3406,15 @@ void vk::textures::Report()
              (unsigned long long)g.linearisedRefused);
     if (g.uploadsBatched || g.uploadsAlone)
         LOGI("textures: %llu uploads went ahead of the submission that needed them, %llu were"
-             " submitted on their own; %llu overflowed their slot's staging",
+             " submitted on their own; %llu overflowed their slot's staging, and a slot's staging"
+             " buffer was made %llu MB at the most",
              (unsigned long long)g.uploadsBatched, (unsigned long long)g.uploadsAlone,
-             (unsigned long long)g.stagingOverflows);
+             (unsigned long long)g.stagingOverflows, (unsigned long long)(g.stagingPeak >> 20));
+    if (const Ahead& a = g_ahead; a.loads || a.kept || a.uploaded)
+        LOGI("textures: %llu uploaded ahead over %llu loads (%llu MB) from the list of what the first frames"
+             " after a load bound, which was kept %llu times",
+             (unsigned long long)(a.runUploaded + a.uploaded), (unsigned long long)a.loads,
+             (unsigned long long)((a.runBytes + a.bytes) >> 20), (unsigned long long)a.kept);
     if (g.resigned)
         LOGI("textures: %llu signings (%.1f ms in all), %llu re-staged because the guest had"
              " rewritten them, %llu signed early because the image pool copied onto them",

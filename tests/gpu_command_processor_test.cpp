@@ -109,7 +109,7 @@ namespace gpu
             return true;
         }
 #if MW2_DIAGNOSTICS
-        void CensusDraw(const RegisterFile&, uint32_t, uint32_t, bool, EdramMode) {}
+        void CensusDraw(const RegisterFile&, uint32_t, uint32_t, bool, EdramMode, uint64_t, uint64_t) {}
         void CensusSwap() {}
         bool DumpingTextures() { return false; }
         void DumpBoundTextures(const RegisterFile&) {}
@@ -567,14 +567,31 @@ namespace
         Run({ Type3(PM4_IB, 2), 0x50000, 3 });
         assert(Mem(0x49000) == 0x1B);
 
-        // Misaligned, oversized and empty buffers are not run.
+        // Misaligned and empty buffers are not run, nor one whose last dword
+        // is outside the title's memory.
         for (uint32_t i = 0; i < 4; i++) SetMem(0x49010 + i * 4, 0);
         PutPhysical(0x50020, { Type3(PM4_MEM_WRITE, 2), 0x49010, 0x1C });
         PutPhysical(0x50040, { Type3(PM4_MEM_WRITE, 2), 0x49014, 0x1D });
+        PutPhysical(0x5FFFE0, { Type3(PM4_MEM_WRITE, 2), 0x49018, 0x1E });
         Run({ Type3(PM4_IB, 2), 0x50024, 3,          // not 32-byte aligned
-              Type3(PM4_IB, 2), 0x50040, 20000,      // far longer than a real buffer
+              Type3(PM4_IB, 2), 0x5FFFE0, 9,         // eight dwords of memory are left there
               Type3(PM4_IB, 2), 0x50040, 0 });       // nothing in it
-        assert(Mem(0x49010) == 0 && Mem(0x49014) == 0);
+        assert(Mem(0x49010) == 0 && Mem(0x49014) == 0 && Mem(0x49018) == 0);
+        // The same one within memory is run.
+        Run({ Type3(PM4_IB, 2), 0x5FFFE0, 8 });
+        assert(Mem(0x49018) == 0x1E);
+
+        // A buffer is as long as the title made D3D's segments, not as long
+        // as D3D's own sizes make them (16,384 dwords): one of 20,000 dwords
+        // is run, to its end.
+        Words longOne = { Type3(PM4_MEM_WRITE, 2), 0x4901C, 0x1F };
+        longOne.resize(20000 - 3, Type2());
+        Append(longOne, { Type3(PM4_MEM_WRITE, 2), 0x49020, 0x20 });
+        PutPhysical(0x100000, longOne);
+        SetMem(0x4901C, 0);
+        SetMem(0x49020, 0);
+        Run({ Type3(PM4_IB, 2), 0x100000, 20000 });
+        assert(Mem(0x4901C) == 0x1F && Mem(0x49020) == 0x20);
 
         // Buffers nest, but not without limit: the sixth level down is not run.
         for (uint32_t level = 1; level <= 6; level++)

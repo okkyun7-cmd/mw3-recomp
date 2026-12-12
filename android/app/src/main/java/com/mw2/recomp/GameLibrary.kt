@@ -56,12 +56,13 @@ object GameLibrary {
     private fun packaged(context: Context, title: Title): File? = packaged(context, title.library)
 
     /**
-     * Whether the game code of the multiplayer as its title update makes it
-     * is here (TitleUpdate): built on this device once the update's package
-     * was added (GameBuild.kt), or in the game package from a PC's setup
-     * with -Dlc.
+     * Whether the game code of the game as its title update makes it is
+     * here (TitleUpdate): each of the update's libraries built on this
+     * device once the update's package was added (GameBuild.kt), or in the
+     * game package from a PC's setup with -Dlc.
      */
-    fun updateReady(context: Context): Boolean = !separate || files(context, TitleUpdate.LIBRARY).isNotEmpty()
+    fun updateReady(context: Context): Boolean =
+        !separate || (TitleUpdate.libraries.isNotEmpty() && TitleUpdate.libraries.all { files(context, it).isNotEmpty() })
 
     /**
      * A library's files on this device, the one built here first: it is
@@ -238,10 +239,10 @@ object GameLibrary {
             null
         }
         val packageSaid = if (version != null) "${BuildConfig.GAME_PACKAGE} $version" else "${BuildConfig.GAME_PACKAGE} is not installed"
-        // The title update's library too: without it a log cannot say whether the update's multiplayer is built.
-        val update = TitleUpdate.LIBRARY.takeIf { it.isNotEmpty() && Title.carried.none { title -> title.library == it } }
-        val libraries = Title.carried.map { it.library } + listOfNotNull(update)
-        val updateAdded = update != null && (TitleUpdate.required || Dlc.installed(context).any { it.header.update })
+        // The title update's libraries too: without them a log cannot say whether the update's game code is built.
+        val updates = TitleUpdate.libraries.filter { Title.carried.none { title -> title.library == it } }
+        val libraries = Title.carried.map { it.library } + updates
+        val updateAdded = updates.isNotEmpty() && (TitleUpdate.required || Dlc.installed(context).any { it.header.update })
         return "$packageSaid, " + libraries.joinToString { library ->
             val file = files(context, library).firstOrNull()
             val found = file?.let {
@@ -255,7 +256,7 @@ object GameLibrary {
                     refused = refused(context, it),
                 )
             }
-            describeLibrary(library, found, needed = library != update || updateAdded)
+            describeLibrary(library, found, needed = library !in updates || updateAdded)
         }
     }
 

@@ -26,6 +26,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -169,13 +170,28 @@ namespace vk::renderer::detail
         auto& last = g.lastShader[type == shader::Type::Pixel][hash % State::kRecentShaders];
         if (last.shader && last.hash == hash) return last.shader;
         {
-            std::lock_guard lock(g_shadersMutex);
-            auto found = g.shaders.find(hash);
-            if (found != g.shaders.end())
+            const Shader* made = nullptr;
+            uint32_t ahead = shader::kNoParamGen;
             {
-                if (!found->second.module) return nullptr;
-                last = { hash, &found->second };
-                return &found->second;
+                std::lock_guard lock(g_shadersMutex);
+                auto found = g.shaders.find(hash);
+                if (found != g.shaders.end())
+                {
+                    if (!found->second.module) return nullptr;
+                    made = &found->second;
+                    std::swap(ahead, found->second.paramGenAhead);
+                }
+            }
+            if (made)
+            {
+                // Built with the generated parameter by the warm-up for the
+                // level's list (ShaderAhead): what the end of this routine
+                // does for one it builds, done by its first draw, on the
+                // consumer's thread as Supersede has to be.
+                if (ahead != shader::kNoParamGen && g.paramGen)
+                    Supersede(bindings::ParamGenProgram(hash, ahead), hash);
+                last = { hash, made };
+                return made;
             }
         }
 
@@ -632,10 +648,13 @@ namespace vk::renderer::detail
     // (known_pipelines.h): what ShaderFor does for a draw, without the
     // consumer's memory of its last answers, and without telling the program
     // as loaded which slots its draws read back in -- a draw finds that out
-    // as it did, and the name it then asks for is here. Null where `name`
-    // is not one of this microcode's or the program cannot be built.
+    // as it did, and the name it then asks for is here. One with the
+    // generated parameter leaves the program without it to be superseded by
+    // its first draw (Shader::paramGenAhead). Null where `name` is not one of
+    // this microcode's or the program cannot be built.
     const Shader* ShaderAhead(shader::Type type, uint64_t name, const uint32_t* code, size_t words)
     {
+        static_assert(vk::known::Variant{}.paramGen == shader::kNoParamGen, "a list's name says the same of the parameter");
         {
             std::lock_guard lock(g_shadersMutex);
             if (const auto found = g.shaders.find(name); found != g.shaders.end())
@@ -644,9 +663,12 @@ namespace vk::renderer::detail
         const vk::known::Variant variant =
             vk::known::VariantOf(type == shader::Type::Pixel, name, vk::renderer::ShaderHash(code, words));
         if (!variant.named) return nullptr;
+        // Without the parameter where it is switched off (MW2_NO_PARAM_GEN),
+        // whose draws never ask for such a name.
+        if (variant.paramGen != shader::kNoParamGen && !g.paramGen) return nullptr;
         // Never the form without the alpha test: no list has its names
         // (VariantOf), and StartKnown uses no list where draws ask for them.
-        Shader entry = BuildShader(type, code, words, variant.readBack, false, variant.unclipped);
+        Shader entry = BuildShader(type, code, words, variant.readBack, false, variant.unclipped, variant.paramGen);
         const auto drop = [&] {
             if (entry.library) vkDestroyPipeline(g.device, entry.library, nullptr);
             if (entry.module) vkDestroyShaderModule(g.device, entry.module, nullptr);
@@ -668,6 +690,7 @@ namespace vk::renderer::detail
             return stored->second.module ? &stored->second : nullptr;
         }
         stored->second = std::move(entry);
+        stored->second.paramGenAhead = variant.paramGen;
         if (!variant.readBack)
             if (const auto slots = g.readBackSlots.find(name); slots != g.readBackSlots.end())
                 stored->second.readBack = slots->second;
@@ -696,19 +719,34 @@ namespace vk::renderer::detail
         // The list's pipelines by each of their two programs' names.
         std::unordered_multimap<uint64_t, uint32_t> g_named;
         std::unordered_map<uint64_t, Program> g_programs;   // by name
-        std::vector<uint8_t> g_asked;                       // a pipeline of the list: the warm-up has it
+        // A pipeline of the list: 0 not yet asked for, kAsked the warm-up has
+        // it, kLeftOut drawn only with the sun's shadows on where they
+        // cannot come on (g_shadows).
+        enum : uint8_t { kAsked = 1, kLeftOut = 2 };
+        std::vector<uint8_t> g_asked;
+        // Whether the entries drawn only with the sun's shadows on are asked
+        // for (State::knownShadows, set by StartKnown).
+        bool g_shadows = false;
         // Whether the list is used. Not known before the device is
         // (StartKnown), and not while the renderer is down: the programs
         // handed over then are kept for when it is up.
         enum : int { kWaiting, kOn, kOff };
         std::atomic<int> g_use{ kWaiting };
-        std::atomic<uint32_t> g_handed{ 0 }, g_pipelinesAsked{ 0 }, g_built{ 0 }, g_refused{ 0 };
+        std::atomic<uint32_t> g_handed{ 0 }, g_pipelinesAsked{ 0 }, g_built{ 0 }, g_refused{ 0 }, g_leftOut{ 0 };
         // Every program the loader handed over, the list's or not: vertex, pixel.
         std::atomic<uint32_t> g_loaded[2]{};
         // Every time the title made or bound one (LoadsWanted): vertex, pixel.
         std::atomic<uint32_t> g_bound[2]{};
         // Of those the loader handed over, the ones the list has no name for: vertex, pixel.
         std::atomic<uint32_t> g_unnamed[2]{};
+
+        // An entry of the list as the warm-up builds it, with the registers a
+        // pipeline of dynamic rendering does not hold left at nought.
+        Recorded RecordedOf(const vk::known::Pipeline& pipeline)
+        {
+            return { pipeline.vertexShader, pipeline.pixelShader, pipeline.colourFormat, pipeline.depthFormat,
+                     pipeline.topology, 0, pipeline.blendControl, pipeline.colourMask, 0, pipeline.samples };
+        }
 
         // Under g_lock.
         void Index()
@@ -763,9 +801,22 @@ namespace vk::renderer::detail
         std::condition_variable g_warmupCv;
         // A previous run's pipelines, built when there is time for them.
         std::deque<QueueItem> g_warmupQueue;
+        // The pipelines of the level's list the warm-up has been asked for
+        // (known::Ask), by their place in the list, built before a previous
+        // run's: the level's being loaded, where those are every level's
+        // the title ever drew. The lowest first, which is the order the
+        // list's first run drew with them: the loader hands the programs
+        // over in the order of the level's files, and where its loading
+        // screen is too short for the whole list (a K56 builds eight to ten
+        // a second), what is left at the first frame is then what play
+        // comes to last.
+        std::set<uint32_t> g_knownQueue;
         // The pipelines draws are being skipped for (PipelineWhenReady), in
         // the order they were first asked for.
         std::deque<QueueItem> g_demandQueue;
+        // Something for the warm-up, of the list's or a previous run's. Under
+        // g_warmupMutex.
+        bool WarmupWaiting() { return !g_knownQueue.empty() || !g_warmupQueue.empty(); }
         // When the renderer's thread last put a pipeline it stands still for at
         // the front of the demand queue (WaitForMissedPipeline), in
         // microseconds of the steady clock; 0 before the first.
@@ -1017,7 +1068,7 @@ namespace vk::renderer::detail
             // surfaces coming in one by one, though every pipeline of them
             // was known.
             const auto helps = [demanded] {
-                return demanded && g_cutsceneActive.load(std::memory_order_relaxed) && !g_warmupQueue.empty();
+                return demanded && g_cutsceneActive.load(std::memory_order_relaxed) && WarmupWaiting();
             };
             while (!g_warmupStopping.load(std::memory_order_relaxed))
             {
@@ -1026,7 +1077,7 @@ namespace vk::renderer::detail
                 {
                     std::unique_lock lock(g_warmupMutex);
                     if (warming) g_runBuilding--;
-                    if (g_warmupQueue.empty() && g_run && !g_runBuilding)
+                    if (!WarmupWaiting() && g_run && !g_runBuilding)
                     {
                         LOGI("warmup: %u recorded pipelines ready in %lld ms, %u of them compiled by the driver",
                              g_run, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1035,7 +1086,7 @@ namespace vk::renderer::detail
                     }
                     g_warmupCv.wait(lock, [&] {
                         return g_warmupStopping.load(std::memory_order_relaxed) ||
-                               !(demanded ? g_demandQueue : g_warmupQueue).empty() || helps();
+                               (demanded ? !g_demandQueue.empty() : WarmupWaiting()) || helps();
                     });
 
                     if (g_warmupStopping.load(std::memory_order_relaxed))
@@ -1056,11 +1107,25 @@ namespace vk::renderer::detail
                     }
                     else
                     {
-                        // A draw's pipeline before any nothing is waiting for.
+                        // A draw's pipeline before any nothing is waiting for,
+                        // and of those the level's list's before a previous
+                        // run's (g_knownQueue).
                         warming = !demanded || g_demandQueue.empty();
-                        std::deque<QueueItem>& queue = warming ? g_warmupQueue : g_demandQueue;
-                        item = queue.front();
-                        queue.pop_front();
+                        if (!warming)
+                        {
+                            item = g_demandQueue.front();
+                            g_demandQueue.pop_front();
+                        }
+                        else if (!g_knownQueue.empty())
+                        {
+                            item = { known::RecordedOf(known::g_list[*g_knownQueue.begin()]) };
+                            g_knownQueue.erase(g_knownQueue.begin());
+                        }
+                        else
+                        {
+                            item = g_warmupQueue.front();
+                            g_warmupQueue.pop_front();
+                        }
                         if (warming)
                         {
                             if (!g_run && !g_runBuilding) g_runStart = std::chrono::steady_clock::now();
@@ -1251,9 +1316,12 @@ namespace vk::renderer::detail
         // Under g_lock, and only while the list is in use (kOn): the
         // pipelines of the list that name `name`, or all of it (`name` 0),
         // go to the warm-up where both of their programs have been handed
-        // over and it has not been asked for them. Asked under the lock, so
-        // that a renderer going down (StopKnown) has either been asked
-        // before it stops the warm-up's threads or is not asked at all.
+        // over and it has not been asked for them, by their place in the
+        // list (warmup::g_knownQueue). An entry drawn only with the sun's
+        // shadows on is left out where they cannot come on (g_shadows), once.
+        // Asked under the lock, so that a renderer going down (StopKnown) has
+        // either been asked before it stops the warm-up's threads or is not
+        // asked at all.
         void Ask(uint64_t name)
         {
             std::vector<uint32_t> ready;
@@ -1262,7 +1330,13 @@ namespace vk::renderer::detail
                 if (g_asked[index] || !g_programs.contains(pipeline.vertexShader) ||
                     !g_programs.contains(pipeline.pixelShader))
                     return;
-                g_asked[index] = 1;
+                if ((pipeline.flags & vk::known::kShadowsOnly) && !g_shadows)
+                {
+                    g_asked[index] = kLeftOut;
+                    g_leftOut.fetch_add(1, std::memory_order_relaxed);
+                    return;
+                }
+                g_asked[index] = kAsked;
                 ready.push_back(index);
             };
             if (name)
@@ -1270,18 +1344,12 @@ namespace vk::renderer::detail
             else
                 for (uint32_t index = 0; index < g_list.size(); index++) consider(index);
             if (ready.empty()) return;
-            // In the list's order, which is the order a run came to them in.
-            std::sort(ready.begin(), ready.end());
             {
                 std::lock_guard lock(warmup::g_warmupMutex);
                 for (const uint32_t index : ready)
                 {
-                    const vk::known::Pipeline& pipeline = g_list[index];
                     warmup::g_progress.Expect();
-                    warmup::g_warmupQueue.push_back({ Recorded{ pipeline.vertexShader, pipeline.pixelShader,
-                                                                 pipeline.colourFormat, pipeline.depthFormat,
-                                                                 pipeline.topology, 0, pipeline.blendControl,
-                                                                 pipeline.colourMask, 0, pipeline.samples } });
+                    warmup::g_knownQueue.insert(index);
                     warmup::g_statQueued.fetch_add(1, std::memory_order_relaxed);
                 }
             }
@@ -1317,8 +1385,8 @@ namespace vk::renderer::detail
                      known::g_list.empty() ? "this title has no list of them"
                      : !AsyncPipelines() ? "pipelines are not compiled by the workers here (MW2_ASYNC_PIPELINES)"
                      : !g.knownPipelines && asked ? "MW2_KNOWN_PIPELINES=0"
-                     : !g.knownPipelines ? "the list was made and measured on a Mali of one or two shader cores, which"
-                                           " this device is not; MW2_KNOWN_PIPELINES=1 to try it"
+                     : !g.knownPipelines ? "the lists are measured on a Mali of one or two shader cores and on Adrenos"
+                                           " under Turnip, and this device is neither; MW2_KNOWN_PIPELINES=1 to try it"
                      : !whole ? "the device links pipelines from libraries, or has no dynamic rendering"
                      : g.untestedPrograms ? "the run draws with the programs built without the alpha test"
                                             " (MW2_UNTESTED_PROGRAMS), which the list does not name"
@@ -1326,9 +1394,20 @@ namespace vk::renderer::detail
             known::g_programs.clear();
             return;
         }
+        uint32_t shadowsOnly = 0;
+        for (const vk::known::Pipeline& pipeline : known::g_list)
+            shadowsOnly += (pipeline.flags & vk::known::kShadowsOnly) != 0;
+        known::g_shadows = g.knownShadows;
         LOGI("renderer: the %zu pipelines this title's levels are known to be drawn with are compiled as its"
-             " loader hands over their programs, %zu programs so far (%s)", known::g_list.size(),
-             known::g_programs.size(), asked ? "MW2_KNOWN_PIPELINES" : "a Mali of one or two shader cores");
+             " loader hands over their programs, %zu programs so far (%s); %u of them were drawn only with the"
+             " sun's shadows on and are %s", known::g_list.size(), known::g_programs.size(),
+             asked                  ? "MW2_KNOWN_PIPELINES"
+             : vk::pipeline::Turnip() ? "an Adreno under Turnip"
+                                      : "a Mali of one or two shader cores",
+             shadowsOnly,
+             g.knownShadows ? "compiled with the others"
+                            : "left out: the shadows cannot come on here (MW2_SHADOWS=0, or unset on a Mali of one or two"
+                              " shader cores)");
         known::Ask(0);
     }
 
@@ -1337,9 +1416,14 @@ namespace vk::renderer::detail
         std::lock_guard lock(known::g_lock);
         if (known::g_use.load(std::memory_order_relaxed) != known::kOn) return;
         // Nothing more is asked of the warm-up, whose threads the caller
-        // stops next; a renderer started again asks for the list afresh.
+        // stops next; a renderer started again asks for the list afresh, and
+        // what it was asked for and had not begun is finished unbuilt, so
+        // that the counter's total and its done count stay of one mind.
         known::g_use.store(known::kWaiting, std::memory_order_release);
         std::fill(known::g_asked.begin(), known::g_asked.end(), uint8_t(0));
+        std::lock_guard queue(warmup::g_warmupMutex);
+        warmup::g_progress.Finish(uint32_t(warmup::g_knownQueue.size()));
+        warmup::g_knownQueue.clear();
     }
 
     void ReportKnown()
@@ -1375,12 +1459,12 @@ namespace vk::renderer::detail
              " title made or bound %u vertex and %u pixel programs, its loader handed over %u and %u that were"
              " not the last one's bytes again, %u names of the list's among them and %u vertex and %u pixel"
              " programs it has no name for;"
-             " %u pipelines were asked of the warm-up before a draw asked, %u programs were there or built for"
-             " them and %u were not buildable under the name",
+             " %u pipelines were asked of the warm-up before a draw asked, %u left out as drawn only with the"
+             " sun's shadows on, %u programs were there or built for them and %u were not buildable under the name",
              known::g_list.size(), there, known::g_bound[0].load(), known::g_bound[1].load(),
              known::g_loaded[0].load(), known::g_loaded[1].load(),
              known::g_handed.load(), known::g_unnamed[0].load(), known::g_unnamed[1].load(),
-             known::g_pipelinesAsked.load(), known::g_built.load(), known::g_refused.load());
+             known::g_pipelinesAsked.load(), known::g_leftOut.load(), known::g_built.load(), known::g_refused.load());
     }
 
     // A pipeline for the threads that build the ones draws wait for. `ahead`

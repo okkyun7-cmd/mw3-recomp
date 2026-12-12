@@ -57,6 +57,7 @@ static void ReportAll()
     kernel::ReportUnimplemented();
     kernel::ReportMissingFiles();
     kernel::ReportMemory();
+    kernel::ReportWakesKept();
     gpu::Report();
     player::Report();
     engine::ReportPredicateWaits();

@@ -694,8 +694,8 @@
     <string name="disc_check_differs">你的 .iso 文件与受支持的光盘大小相同，但内容不同（SHA-256）：可能已损坏，或是另一批次光盘的镜像。如果游戏因光盘读取错误而停止，请用你自己的光盘重新制作 .iso 文件。</string>
     <string name="setup_build_heading">构建游戏</string>
     <string name="setup_build_heading_update">重新构建游戏</string>
-    <string name="setup_build_sentence">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。通常需要 3 到 15 分钟。如果 Android 询问通知权限，请允许：通知会显示构建进度。</string>
-    <string name="setup_build_sentence_tools">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。通常需要 3 到 15 分钟。\n\n首次构建时，应用会下载构建工具（约 45 MB），Android 会询问三件事。通知：点按“允许”。安装未知应用：点按“设置”，开启“允许来自此来源的应用”，然后回到这里。安装此应用：点按“安装”。</string>
+    <string name="setup_build_sentence">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。在较新的手机上通常需要 3 到 15 分钟，在 Skyth K56 这类较慢的手机上需要 10 到 41 分钟。如果 Android 询问通知权限，请允许：通知会显示构建进度。</string>
+    <string name="setup_build_sentence_tools">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。在较新的手机上通常需要 3 到 15 分钟，在 Skyth K56 这类较慢的手机上需要 10 到 41 分钟。\n\n首次构建时，应用会下载构建工具（约 45 MB），Android 会询问三件事。通知：点按“允许”。安装未知应用：点按“设置”，开启“允许来自此来源的应用”，然后回到这里。安装此应用：点按“安装”。</string>
     <string name="setup_build_sentence_update">此次应用更新需要用你的光盘重新构建 %1$s，需要几分钟。你的存档和设置会保留。</string>
     <string name="setup_build_begin">构建游戏</string>
     <string name="setup_build_running">正在用你的光盘构建 %1$s：战役和多人游戏。</string>

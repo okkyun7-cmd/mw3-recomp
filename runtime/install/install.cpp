@@ -902,7 +902,8 @@ namespace install
     // (ApplyTitleUpdate), written out once. The patch is the one of the
     // executable's name (default_mp.xexp for default_mp.xex). Black Ops
     // III's app builds both of its titles through the library of the first,
-    // so the zombies' image is known here by its name as well.
+    // so the zombies' image is known here by its name as well; so are Black
+    // Ops II's two (the disc's runtime library has no other copy of them).
     bool MakeUpdatedExecutable(const fs::path& package, const fs::path& disc, const fs::path& to, std::string& error)
     {
         const std::string name = Utf8(to.filename());

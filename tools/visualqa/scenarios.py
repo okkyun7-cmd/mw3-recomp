@@ -159,6 +159,9 @@ class Scenario:
     rain: bool = False
     # The map shows a frame of another view now and then, on the PC build as well (Thresholds.view_jump_share).
     view_jumps: bool = False
+    # The map has a wall built of blocks a block's size: a lattice that moves with the picture is the wall
+    # (Thresholds.block_wall_moved), one that stands on the frame's grid is judged as anywhere else.
+    block_wall: bool = False
     # Why the scenario cannot yet start what it names: it is skipped and says so, never run to a pass that
     # looked at a menu.
     blocked: str = None

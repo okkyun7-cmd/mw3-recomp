@@ -165,6 +165,7 @@ namespace
                 std::chrono::steady_clock::time_point began;
                 if constexpr (diag::kOn) began = std::chrono::steady_clock::now();
                 pacing::Note(pacing::kBatchBegin, available);
+                if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
                 g_batchAvailable.store(available, std::memory_order_relaxed);
                 g_batchReadIndex.store(g.ring.readIndex, std::memory_order_relaxed);
                 g_batchWptr.store(wptr, std::memory_order_relaxed);
@@ -187,6 +188,7 @@ namespace
                 g_inBatch.store(false, std::memory_order_release);
                 gpu::stream::AfterBatch();
                 pacing::Note(pacing::kBatchEnd);
+                if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
                 if constexpr (diag::kOn)
                 {
                     // A batch slow enough to notice is the consumer wedged, not busy.
@@ -279,8 +281,11 @@ namespace
                                   (*GuestPtr<be32>(kCpRbWptr) & g.ring.mask) ==
                                       g_batchWptr.load(std::memory_order_relaxed);
             *GuestPtr<be32>(kDisplayStatus) = kDisplayStatusVBlank;
+            pacing::Note(pacing::kBlankBegin);
             std::lock_guard<std::mutex> turn(g.guestCall);
+            pacing::Note(pacing::kBlankLocked);
             RaiseInterrupt(kVBlankSource);
+            pacing::Note(pacing::kBlankEnd);
             hold.Raised(swaps, ringRead);
         }
     }
@@ -359,6 +364,7 @@ bool gpu::detail::Running() { return g.running.load(std::memory_order_relaxed); 
 // reports each one in turn.
 void gpu::detail::RaiseCommandProcessorInterrupt(uint32_t cpuMask)
 {
+    pacing::Note(pacing::kCpIrqBegin);
     std::lock_guard<std::mutex> turn(g.guestCall);
     constexpr uint32_t kProcessorOffset = 268;   // KPCR.CurrentProcessorNumber
     uint8_t* processor = GuestPtr<uint8_t>(t_guestPcr + kProcessorOffset);
@@ -370,6 +376,7 @@ void gpu::detail::RaiseCommandProcessorInterrupt(uint32_t cpuMask)
             RaiseInterrupt(kCommandProcessorSource);
         }
     *processor = saved;
+    pacing::Note(pacing::kCpIrqEnd);
 }
 
 double gpu::detail::Seconds()

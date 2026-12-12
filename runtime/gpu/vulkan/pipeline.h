@@ -226,6 +226,9 @@ namespace vk::pipeline
     // look-ahead (parallel_pipelines.h): a Mali under driver r41 with
     // threads to spare, unless MW2_PARALLEL_PIPELINES says otherwise.
     bool ParallelBuild();
+    // Whether the device's driver is Mesa's Turnip (an Adreno's, the one the
+    // app bundles): it builds whole pipelines, several at once.
+    bool Turnip();
 
     // Creates and destroys a shader module: a stronger check than spirv-val,
     // because it is the compiler that will actually run the shader.

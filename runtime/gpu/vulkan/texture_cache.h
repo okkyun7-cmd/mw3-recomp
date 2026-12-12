@@ -138,6 +138,18 @@ namespace vk::textures
     void* EndSegment();
     void* EndSubmission();
 
+    // The textures the first frames after a load bound, uploaded while the
+    // same level loads again (textures_ahead.h). FrameDrew is the
+    // renderer's at every frame it finishes, `world` whether the frame drew
+    // the world: it says when a load and the frames after it are, and at the
+    // end of those frames keeps the list for the next load. UploadAhead is
+    // its call once a frame with the slot's uploads open (BeginFrame):
+    // during a load, the entries whose memory holds their bytes, uploaded
+    // as their first draws would have, a few milliseconds of them a frame.
+    // MW2_TEXTURES_AHEAD=0 turns both off; unset they are on on a phone.
+    void FrameDrew(bool world);
+    void UploadAhead();
+
     // For the flash hunt's draw list: how many times the image behind `id` has
     // been staged (0 for one this cache does not own, a resolve's), and the
     // ids re-staged at a segment's end since the last call -- textures whose

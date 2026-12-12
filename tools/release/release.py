@@ -164,10 +164,14 @@ DROPPED_FILES = [
 DROPPED_GLOBS = ["ppc_aw*", "ppc_bo3*", "ppc_waw*", "config/waw*_switch_tables.toml", "ppc_bo1*",
                  "config/bo1*_switch_tables.toml", "ppc_ghosts*", "config/ghosts*_switch_tables.toml"]
 # Two earlier launcher icons, wherever they were in the tree, docs/relay.md of 49b20754 (it named games that are not
-# released; the next commit has the line without them) and runtime/waw_zombies.cpp of 4bb664b9 (Black Ops' zombies
-# map by name, before 23e1f9de marked those lines).
+# released; the next commit has the line without them), runtime/waw_zombies.cpp of 4bb664b9 (Black Ops' zombies
+# map by name, before 23e1f9de marked those lines), and Dlc.kt of eaf43ba8 and 27c66667, PerfReports.kt of 27c66667
+# and GameBuildNameTest.kt of c1f6e668 as the mirrors had them (a game that is not released by name in shared lines,
+# before a4f3a64b marked them).
 DROPPED_BLOBS = ["1f2bbd4247228de79269766ed3f5850630b3955d", "acdce15999039b8a20bb8008717f0a126ea1d5d0",
-                 "e615db7e2aa97e0c3e5f21e0bd650a669c33bcee", "fba439081cdeffc35bec2aa5d06ef3595fb87958"]
+                 "e615db7e2aa97e0c3e5f21e0bd650a669c33bcee", "fba439081cdeffc35bec2aa5d06ef3595fb87958",
+                 "9785f36d8b6a62b63b343b759c2f59a5d9d446d9", "4c3693beb5a3f88694c8bb3f1396b1cce40e6c66",
+                 "e0f6ee6c1f0042e4c444f8ba1a9f3e43f1b41e5f", "d34ce89d6caa637199d6c78de63cb560edac7216"]
 # The public copy of this private commit has one more newline at its message's end.
 MESSAGE_WITH_NEWLINE = "be9b1af"
 GAME_PATH = re.compile(r"(?i)\.(xex|xexp|ff|ffm|iwd|iwi|bik|iso|god|pak|apk|aab|so|pe)$|^(aw|bo1|bo3|cod4|ghosts|mw2|mw3|waw|ppc[^/]*)/")

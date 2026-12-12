@@ -100,6 +100,7 @@ class ConsoleBoxTest {
         assertEquals(listOf("cg_fov 85", "cg_fov 65", "r_fullbright 1", "cg_drawGun 0"), chips(Game.MW3).map { it.command })
     }
 
+
     @Test
     fun theLineWithoutCheatsNamesNoneInAnyLanguage() {
         // The example line of a title with no cheat entries must not suggest the commands it left out, in the 13 languages.

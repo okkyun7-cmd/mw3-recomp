@@ -654,6 +654,7 @@
     <string name="build_name_campaign">campaign</string>
     <string name="build_name_multiplayer">multiplayer</string>
     <string name="build_name_update">multiplayer with your title update</string>
+    <string name="build_name_update_campaign">campaign with your title update</string>
     <string name="build_update_missing">The title update is no longer in the DLC folder: add it again in Add DLC.</string>
     <string name="build_update_hint">This app needs title update %1$d (the file named %2$s). If that is the one you added, copy it from the console again: a file that was damaged or cut short fails the same way.</string>
     <string name="build_step_prepare">Unpacking the toolchain: %1$d of %2$d files</string>
@@ -792,9 +793,9 @@
     <!-- step 2: the build -->
     <string name="setup_build_heading">Build the game</string>
     <string name="setup_build_heading_update">Build the game again</string>
-    <string name="setup_build_sentence">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes. If Android asks about notifications, allow them: they show how far the build is.</string>
+    <string name="setup_build_sentence">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes on a recent phone, and 10 to 41 on a slower one such as the Skyth K56. If Android asks about notifications, allow them: they show how far the build is.</string>
     <!-- What Android asks the first time, in its order (seen on a Retroid Pocket Flip 2, Android 13): notifications, "isn't allowed to install unknown apps from this source" with Settings, and "Do you want to install this app?". -->
-    <string name="setup_build_sentence_tools">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes.\n\nThe first time, the app downloads its build tools (about 45 MB) and Android asks three things. Notifications: tap Allow. Installing unknown apps: tap Settings, turn on Allow from this source, then come back here. Install this app: tap Install.</string>
+    <string name="setup_build_sentence_tools">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes on a recent phone, and 10 to 41 on a slower one such as the Skyth K56.\n\nThe first time, the app downloads its build tools (about 45 MB) and Android asks three things. Notifications: tap Allow. Installing unknown apps: tap Settings, turn on Allow from this source, then come back here. Install this app: tap Install.</string>
     <string name="setup_build_sentence_update">This update of the app needs %1$s built again from your disc. It takes a few minutes. Your saves and settings are kept.</string>
     <string name="setup_build_begin">BUILD THE GAME</string>
     <string name="setup_build_running">Building %1$s from your disc: the campaign and the multiplayer.</string>

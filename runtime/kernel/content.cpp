@@ -28,6 +28,7 @@
 #include "volume.h"
 #include "content_route.h"
 #include "content_names.h"
+#include "save_mend.h"
 #include "../guest.h"
 #include "../log.h"
 #include "../env.h"
@@ -100,9 +101,12 @@ namespace
     // moves aside instead, one generation deep, so some whole save is always on
     // disk under one name or the other.
     //
-    // Nothing reads the backup automatically: the save is the title's own
-    // format and there is no way from here to tell a truncated one from a
-    // short one. Recovery is renaming "<name>.bak" back over "<name>".
+    // Nothing reads the backup back by itself where the save is the title's own
+    // format and nothing here has taken it apart. Where it has (a title with
+    // T_SAVE_FILE_NAME in title.h: World at War's), a package the title cannot
+    // read is put right as it is mounted, and the backup takes its place when
+    // it is whole (MendSave). Elsewhere recovery is renaming "<name>.bak" back
+    // over "<name>".
     void RotatePackage(const fs::path& package)
     {
         std::error_code ec;
@@ -125,6 +129,26 @@ namespace
         ec.clear();
         fs::remove_all(package, ec);
     }
+
+#ifdef T_SAVE_FILE_NAME
+    // The title's save file as title.h has taken it apart.
+    constexpr kernel::save::Layout kSaveLayout{ T_SAVE_FILE_NAME, T_SAVE_FILE_VERSION, T_SAVE_FILE_HEADER,
+                                                T_SAVE_FILE_LENGTH_A, T_SAVE_FILE_LENGTH_B,
+                                                T_SAVE_FILE_MAX_A, T_SAVE_FILE_MAX_B };
+
+    // A package of the save the title cannot read back, the file of a write that
+    // was cut short or of a checkpoint written before its second half was made
+    // (checkpoint_save.cpp), is moved aside before the title mounts it, and the
+    // backup takes its place when it is whole: the title then loads the save
+    // before, where it would have ended the level with "Unable to read from
+    // memory device" at every Resume Game. When there is no backup the title
+    // finds no save, which it meets as a player who has not saved yet.
+    void MendSave(const fs::path& package, bool reading)
+    {
+        const save::Mended mended = save::Mend(kSaveLayout, package, reading);
+        if (!mended.note.empty()) LOGW("content: %s", mended.note.c_str());
+    }
+#endif
 
     // XCONTENTTYPE_MARKETPLACE: what a downloaded map pack is.
     constexpr uint32_t kMarketplaceContent = 2;
@@ -848,6 +872,14 @@ PPC_FUNC(__imp__XamContentCreateEx)
     }
     const fs::path package = SaveRoot() / file;
     std::error_code ec;
+#ifdef T_SAVE_FILE_NAME
+    // A save the title cannot read back is put right before it is mounted:
+    // a package that is not there but has a whole backup is the backup, for a
+    // title that opens it to read, and a broken one makes way for the backup
+    // whatever the title means to do with it.
+    if (file == T_SAVE_FILE_NAME)
+        MendSave(package, (flags & 0xF) == kOpenExisting || (flags & 0xF) == kOpenAlways);
+#endif
     const bool existed = fs::is_directory(package, ec);
 
     // "Create always" and "truncate" both mean the package the title gets is a
@@ -919,21 +951,27 @@ PPC_FUNC(__imp__XamContentDelete)
     {
         std::error_code ec;
         const fs::path package = SaveRoot() / file;
-        if (fs::is_directory(package, ec))
+        const bool there = fs::is_directory(package, ec);
+        if (there)
         {
             fs::remove_all(package, ec);
             result = ec ? X_ERROR_PATH_NOT_FOUND : X_ERROR_SUCCESS;
-            // The player asked for this save to be gone, so the copy
-            // RotatePackage kept goes with it -- leaving it would be a save
-            // that is still on disk after being deleted.
-            if (!result)
+        }
+        // The player asked for this save to be gone, so the copies
+        // RotatePackage and MendSave kept go with it -- leaving one would be
+        // a save that is still on disk after being deleted, and for a title
+        // MendSave knows one that comes back as the package when it is not
+        // there.
+        if (!there || !result)
+        {
+            std::error_code also;
+            for (const char* kept : { ".bak", ".bad" })
             {
-                std::error_code also;
-                fs::path backup = package;
-                backup += ".bak";
-                fs::remove_all(backup, also);
-                LOGK("content: deleted %s", package.string().c_str());
+                fs::path copy = package;
+                copy += kept;
+                fs::remove_all(copy, also);
             }
+            if (there) LOGK("content: deleted %s", package.string().c_str());
         }
     }
     CompleteOverlapped(ctx.r5.u32, result);

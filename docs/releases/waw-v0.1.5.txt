@@ -1,0 +1,17 @@
+Call of Duty: World at War for Android v0.1.5
+
+Nothing is rebuilt: update the app and play. Your game code, saves and settings are kept.
+
+New
+- Resume Game no longer fails with "Unable to read from memory device" after a level's first checkpoint; a save already broken that way goes back to the one before it.
+- A level you have loaded before: its textures go up during the loading screen, so its first view no longer stutters (measured in Call of Duty 4 on a Retroid Flip 2: 190 ms to 43 ms).
+- Adreno: the picture reaches the screen in one pass, a lighter load on the graphics chip (Call of Duty 4 on a Retroid Flip 2 at 60 FPS: 44% busy, was 50%).
+
+Known issues
+- No level has been played to its end by a person; most were never opened. No map packs or title update.
+- On a Mali-G57 it runs at 15 to 19 FPS; the first minutes stutter while shaders compile.
+- The save fix was tried on a Skyth K56 and a PC, not yet on the Thor or the Flip 2.
+- Not yet tried: Adreno 8xx, Adreno 615 to 619, Android 10 with an Adreno 6xx.
+- No network at the start: Xbox LIVE needs a restart once it is back.
+
+Official downloads are only on GitHub Releases. Never share the game code you build: it contains the game. Unofficial fan project, not affiliated with Activision, Treyarch or Microsoft.
