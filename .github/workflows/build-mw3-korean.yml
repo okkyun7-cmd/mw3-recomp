@@ -75,4 +75,4 @@ jobs:
         with:
           name: mw3-recomp-korean-apk
           path: ${{ runner.temp }}/mw3-recomp-korean.apk
-          retention-days: 14
+          retention-days: 3
